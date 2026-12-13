@@ -1,0 +1,775 @@
+"""Uzaktan Güncelleme Servisi (GitHub / Manifest URL + ~250 KB Hızlı Katman ve Tam Kurulum EXE Desteği)."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+from pdf_editor.config.theme import get_resource_path
+from pdf_editor.config.version import (
+    APP_VERSION,
+    BUILTIN_EXE_VERSION,
+    BUILTIN_RUNTIME_VERSION,
+    RUNTIME_VERSION,
+    get_active_overlay_dir,
+    get_app_update_root,
+    is_newer_version,
+    is_runtime_compatible,
+)
+from pdf_editor.services.translator import DEFAULT_CONFIG_DIR
+
+UPDATER_USER_AGENT = f"PDFDuzenleyiciPro-Updater/{APP_VERSION}"
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+@dataclass
+class UpdateCheckResult:
+    """Uzaktan güncelleme denetimi sonucu."""
+
+    has_update: bool
+    current_version: str
+    remote_version: str
+    delivery_kind: str = "none"  # 'patch_zip' | 'installer_exe' | 'none'
+    download_url: str = ""
+    sha256: str = ""
+    size_bytes: int = 0
+    release_notes: str = ""
+    published_at: str = ""
+    min_runtime_version: str = "2.2.0"
+    source_label: str = ""
+    status_message: str = ""
+
+
+def parse_update_source_input(raw_value: str, default_branch: str = "main") -> dict[str, str]:
+    """
+    Kullanıcının girdiği kaynağı normalize eder:
+    - 'kullanici/repo' veya 'https://github.com/kullanici/repo(/tree/dal)' -> github_repo + branch
+    - 'https://.../update_manifest.json' veya yerel dosya/klasör yolu -> manifest_url
+    """
+    val = (raw_value or "").strip()
+    branch = (default_branch or "main").strip() or "main"
+    if not val:
+        return {"github_repo": "", "branch": branch, "manifest_url": ""}
+
+    if _GITHUB_REPO_RE.match(val) and not os.path.exists(val):
+        return {"github_repo": val, "branch": branch, "manifest_url": ""}
+
+    if "github.com/" in val.lower() and not val.lower().endswith(".json"):
+        parsed = urllib.parse.urlparse(val if "://" in val else f"https://{val}")
+        parts = [p for p in parsed.path.strip("/").split("/") if p]
+        if len(parts) >= 2:
+            owner = parts[0]
+            repo = parts[1][:-4] if parts[1].lower().endswith(".git") else parts[1]
+            if len(parts) >= 4 and parts[2] in ("tree", "blob"):
+                branch = parts[3]
+            return {"github_repo": f"{owner}/{repo}", "branch": branch, "manifest_url": ""}
+
+    return {"github_repo": "", "branch": branch, "manifest_url": val}
+
+
+class UpdateConfigManager:
+    """Güncelleme kaynağı ve otomatik denetim tercihlerini kalıcı olarak yönetir."""
+
+    def __init__(self, config_dir: str = DEFAULT_CONFIG_DIR):
+        self.config_dir = config_dir
+        self.config_path = os.path.join(config_dir, "update_config.json")
+        self.data = self._load()
+
+    def _read_bundled_defaults(self) -> dict:
+        defaults = {
+            "github_repo": "",
+            "branch": "main",
+            "manifest_url": "",
+            "auto_check": True,
+        }
+        try:
+            bundled_path = get_resource_path(os.path.join("pdf_editor", "config", "update_source.json"))
+            if os.path.isfile(bundled_path):
+                with open(bundled_path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    for k in ("github_repo", "branch", "manifest_url"):
+                        if raw.get(k):
+                            defaults[k] = str(raw[k]).strip()
+        except Exception:
+            pass
+        return defaults
+
+    def _load(self) -> dict:
+        cfg = self._read_bundled_defaults()
+        if os.path.isfile(self.config_path):
+            try:
+                with open(self.config_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                if isinstance(saved, dict):
+                    if "auto_check" in saved:
+                        cfg["auto_check"] = bool(saved["auto_check"])
+                    # Kullanıcı arayüzden özel bir kaynak girdiyse gömülü kaynağın üzerine yaz
+                    for k in ("github_repo", "branch", "manifest_url"):
+                        if saved.get(k):
+                            cfg[k] = str(saved[k]).strip()
+            except Exception:
+                pass
+        return cfg
+
+    def save(self, source_input: str | None = None, branch: str | None = None, auto_check: bool | None = None):
+        if source_input is not None:
+            parsed = parse_update_source_input(source_input, default_branch=branch or self.data.get("branch", "main"))
+            self.data["github_repo"] = parsed["github_repo"]
+            self.data["branch"] = parsed["branch"]
+            self.data["manifest_url"] = parsed["manifest_url"]
+        elif branch is not None and branch.strip():
+            self.data["branch"] = branch.strip()
+        if auto_check is not None:
+            self.data["auto_check"] = bool(auto_check)
+
+        os.makedirs(self.config_dir, exist_ok=True)
+        tmp_path = self.config_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, self.config_path)
+
+    def display_source_string(self) -> str:
+        if self.data.get("manifest_url"):
+            return str(self.data["manifest_url"])
+        if self.data.get("github_repo"):
+            br = self.data.get("branch") or "main"
+            repo = self.data["github_repo"]
+            return repo if br == "main" else f"https://github.com/{repo}/tree/{br}"
+        return ""
+
+    def has_configured_source(self) -> bool:
+        return bool(self.data.get("github_repo") or self.data.get("manifest_url") or self._find_local_dev_manifest())
+
+    @staticmethod
+    def _find_local_dev_manifest() -> str | None:
+        """Geliştirici bilgisayarında yayınlanmış yerel Cikti/update_manifest.json varsa bulur."""
+        candidates = []
+        env_m = os.environ.get("PDFPRO_DEV_MANIFEST", "").strip()
+        if env_m:
+            candidates.append(env_m)
+        desktop_dev = os.path.join(os.path.expanduser("~"), "Desktop", "PDF_Duzenleyici", "Cikti", "update_manifest.json")
+        candidates.append(desktop_dev)
+        for p in candidates:
+            if p and os.path.isfile(p):
+                return p
+        return None
+
+
+def _compute_file_sha256(file_path: str) -> str:
+    h = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _resolve_relative_asset(asset_ref: str, base_manifest_loc: str) -> str:
+    ref = (asset_ref or "").strip()
+    if not ref:
+        return ""
+    if ref.startswith(("http://", "https://", "file://")) or os.path.isabs(ref):
+        return ref
+    if base_manifest_loc.startswith(("http://", "https://")):
+        base_dir_url = base_manifest_loc.rsplit("/", 1)[0] + "/"
+        return urllib.parse.urljoin(base_dir_url, ref)
+    base_dir = os.path.dirname(os.path.abspath(base_manifest_loc))
+    cand = os.path.normpath(os.path.join(base_dir, ref))
+    if os.path.exists(cand):
+        return cand
+    # Cikti/ altındaki manifest kök dizine göre 'Cikti/...' referansı vermiş olabilir
+    parent_cand = os.path.normpath(os.path.join(os.path.dirname(base_dir), ref))
+    return parent_cand if os.path.exists(parent_cand) else cand
+
+
+class RemoteUpdaterService:
+    """Uzaktan sürüm kontrolü, paket indirme, SHA-256 doğrulama ve atomik kurulum motoru."""
+
+    def __init__(self, config_mgr: UpdateConfigManager | None = None):
+        self.config = config_mgr or UpdateConfigManager()
+
+    def _http_get_json(self, url: str, timeout: float = 12.0) -> dict:
+        sep = "&" if "?" in url else "?"
+        bust_url = f"{url}{sep}_ts={int(time.time())}" if url.startswith(("http://", "https://")) else url
+        req = urllib.request.Request(
+            bust_url,
+            headers={
+                "User-Agent": UPDATER_USER_AGENT,
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8-sig", errors="replace")
+        return json.loads(raw)
+
+    def _read_manifest_from_location(self, loc: str, timeout: float = 12.0) -> tuple[dict, str]:
+        target = loc.strip()
+        if target.startswith("file://"):
+            parsed = urllib.parse.urlparse(target)
+            target = urllib.request.url2pathname(parsed.path)
+        if not target.startswith(("http://", "https://")):
+            if os.path.isdir(target):
+                target = os.path.join(target, "update_manifest.json")
+            if not os.path.isfile(target):
+                raise FileNotFoundError(f"Güncelleme manifest dosyası bulunamadı: {target}")
+            with open(target, "r", encoding="utf-8-sig") as f:
+                return json.load(f), target
+        return self._http_get_json(target, timeout=timeout), target
+
+    def _evaluate_manifest(
+        self,
+        manifest: dict,
+        manifest_loc: str,
+        source_label: str,
+        github_zipball_fallback: str = "",
+    ) -> UpdateCheckResult:
+        cur_ver = APP_VERSION
+        rem_ver = str(manifest.get("version") or "").strip().lstrip("vV")
+        if not rem_ver:
+            raise ValueError("Güncelleme manifestinde geçerli 'version' alanı bulunamadı.")
+
+        min_rt = str(manifest.get("min_runtime_version") or "2.2.0").strip()
+        notes = str(manifest.get("notes") or manifest.get("release_notes") or "").strip()
+        pub_at = str(manifest.get("published_at") or "").strip()
+
+        if not is_newer_version(rem_ver, cur_ver):
+            return UpdateCheckResult(
+                has_update=False,
+                current_version=cur_ver,
+                remote_version=rem_ver,
+                release_notes=notes,
+                published_at=pub_at,
+                min_runtime_version=min_rt,
+                source_label=source_label,
+                status_message=f"Uygulamanız güncel (v{cur_ver}).",
+            )
+
+        patch_raw = str(manifest.get("patch_url") or "").strip()
+        inst_raw = str(manifest.get("installer_url") or "").strip()
+        rt_ok = is_runtime_compatible(min_rt, BUILTIN_RUNTIME_VERSION)
+
+        if rt_ok and (patch_raw or github_zipball_fallback):
+            if patch_raw == "github_zipball" and github_zipball_fallback:
+                dl_url = github_zipball_fallback
+            else:
+                dl_url = _resolve_relative_asset(patch_raw, manifest_loc) if patch_raw else github_zipball_fallback
+            return UpdateCheckResult(
+                has_update=True,
+                current_version=cur_ver,
+                remote_version=rem_ver,
+                delivery_kind="patch_zip",
+                download_url=dl_url,
+                sha256=str(manifest.get("patch_sha256") or "").strip().lower(),
+                size_bytes=int(manifest.get("patch_size") or 0),
+                release_notes=notes,
+                published_at=pub_at,
+                min_runtime_version=min_rt,
+                source_label=source_label,
+                status_message=f"Yeni sürüm bulundu: v{rem_ver} (Hızlı Kod Güncellemesi)",
+            )
+
+        if inst_raw:
+            dl_url = _resolve_relative_asset(inst_raw, manifest_loc)
+            return UpdateCheckResult(
+                has_update=True,
+                current_version=cur_ver,
+                remote_version=rem_ver,
+                delivery_kind="installer_exe",
+                download_url=dl_url,
+                sha256=str(manifest.get("installer_sha256") or "").strip().lower(),
+                size_bytes=int(manifest.get("installer_size") or 0),
+                release_notes=notes,
+                published_at=pub_at,
+                min_runtime_version=min_rt,
+                source_label=source_label,
+                status_message=f"Yeni sürüm bulundu: v{rem_ver} (Tam Kurulum Güncellemesi)",
+            )
+
+        raise RuntimeError(
+            f"Yeni sürüm (v{rem_ver}) bulundu ancak uyumlu bir indirme paketi tanımlanmamış "
+            f"(Gerekli çekirdek: v{min_rt}, Kurulu çekirdek: v{BUILTIN_RUNTIME_VERSION})."
+        )
+
+    def _check_github_releases_fallback(self, repo: str, branch: str, timeout: float) -> UpdateCheckResult:
+        api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+        rel = self._http_get_json(api_url, timeout=timeout)
+        rem_ver = str(rel.get("tag_name") or "").strip().lstrip("vV")
+        notes = str(rel.get("body") or "").strip()
+        pub_at = str(rel.get("published_at") or "").strip()
+        if not rem_ver:
+            raise RuntimeError("GitHub Releases üzerinde yayınlanmış bir sürüm etiketi bulunamadı.")
+
+        if not is_newer_version(rem_ver, APP_VERSION):
+            return UpdateCheckResult(
+                has_update=False,
+                current_version=APP_VERSION,
+                remote_version=rem_ver,
+                release_notes=notes,
+                published_at=pub_at,
+                source_label=f"GitHub ({repo})",
+                status_message=f"Uygulamanız güncel (v{APP_VERSION}).",
+            )
+
+        assets = rel.get("assets") or []
+        patch_asset = next((a for a in assets if str(a.get("name", "")).lower().endswith(".zip")), None)
+        exe_asset = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")), None)
+
+        if patch_asset:
+            return UpdateCheckResult(
+                has_update=True,
+                current_version=APP_VERSION,
+                remote_version=rem_ver,
+                delivery_kind="patch_zip",
+                download_url=str(patch_asset["browser_download_url"]),
+                size_bytes=int(patch_asset.get("size") or 0),
+                release_notes=notes,
+                published_at=pub_at,
+                source_label=f"GitHub Releases ({repo})",
+                status_message=f"Yeni sürüm bulundu: v{rem_ver}",
+            )
+        if exe_asset:
+            return UpdateCheckResult(
+                has_update=True,
+                current_version=APP_VERSION,
+                remote_version=rem_ver,
+                delivery_kind="installer_exe",
+                download_url=str(exe_asset["browser_download_url"]),
+                size_bytes=int(exe_asset.get("size") or 0),
+                release_notes=notes,
+                published_at=pub_at,
+                source_label=f"GitHub Releases ({repo})",
+                status_message=f"Yeni sürüm bulundu: v{rem_ver} (Tam Kurulum)",
+            )
+        # Release etiketi var ama asset eklenmemişse doğrudan tag/branch kaynak zipball kullan
+        tag_name = str(rel.get("tag_name") or branch).strip()
+        zipball = f"https://codeload.github.com/{repo}/zip/refs/tags/{tag_name}"
+        return UpdateCheckResult(
+            has_update=True,
+            current_version=APP_VERSION,
+            remote_version=rem_ver,
+            delivery_kind="patch_zip",
+            download_url=zipball,
+            release_notes=notes,
+            published_at=pub_at,
+            source_label=f"GitHub ({repo})",
+            status_message=f"Yeni sürüm bulundu: v{rem_ver}",
+        )
+
+    def check_for_updates(self, timeout: float = 12.0) -> UpdateCheckResult:
+        """Yapılandırılmış uzak kaynaktan (GitHub, URL veya yerel geliştirici paketi) güncelleme denetler."""
+        manifest_url = str(self.config.data.get("manifest_url") or "").strip()
+        github_repo = str(self.config.data.get("github_repo") or "").strip()
+        branch = str(self.config.data.get("branch") or "main").strip() or "main"
+
+        if manifest_url:
+            manifest, resolved_loc = self._read_manifest_from_location(manifest_url, timeout=timeout)
+            return self._evaluate_manifest(manifest, resolved_loc, source_label=manifest_url)
+
+        if github_repo:
+            raw_manifest_url = f"https://raw.githubusercontent.com/{github_repo}/{branch}/update_manifest.json"
+            zipball_url = f"https://codeload.github.com/{github_repo}/zip/refs/heads/{branch}"
+            try:
+                manifest = self._http_get_json(raw_manifest_url, timeout=timeout)
+                return self._evaluate_manifest(
+                    manifest,
+                    raw_manifest_url,
+                    source_label=f"GitHub ({github_repo}@{branch})",
+                    github_zipball_fallback=zipball_url,
+                )
+            except urllib.error.HTTPError as http_err:
+                if http_err.code == 404:
+                    return self._check_github_releases_fallback(github_repo, branch, timeout=timeout)
+                raise RuntimeError(f"GitHub sunucu hatası (HTTP {http_err.code}): {http_err.reason}") from http_err
+            except urllib.error.URLError as url_err:
+                raise RuntimeError(f"İnternet/sunucu bağlantısı kurulamadı: {url_err.reason}") from url_err
+
+        local_dev = self.config._find_local_dev_manifest()
+        if local_dev:
+            manifest, resolved_loc = self._read_manifest_from_location(local_dev, timeout=timeout)
+            return self._evaluate_manifest(manifest, resolved_loc, source_label="Yerel Yayın Klasörü (Cikti)")
+
+        raise RuntimeError(
+            "Henüz bir uzak güncelleme adresi tanımlanmadı.\n"
+            "Aşağıdaki 'Güncelleme Kaynağı' kutusuna GitHub deponuzu (ör. kullanici/pdf-duzenleyici-pro) "
+            "veya manifest adresini girip kaydedebilirsiniz."
+        )
+
+    def _download_to_file(
+        self,
+        src: str,
+        dest_path: str,
+        expected_size: int = 0,
+        progress_cb: Callable[[float, str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ):
+        target = src.strip()
+        if target.startswith("file://"):
+            parsed = urllib.parse.urlparse(target)
+            target = urllib.request.url2pathname(parsed.path)
+
+        if not target.startswith(("http://", "https://")):
+            if not os.path.isfile(target):
+                raise FileNotFoundError(f"Güncelleme paketi bulunamadı: {target}")
+            shutil.copy2(target, dest_path)
+            if progress_cb is not None:
+                progress_cb(0.75, "Güncelleme paketi kopyalandı...")
+            return
+
+        req = urllib.request.Request(
+            target,
+            headers={"User-Agent": UPDATER_USER_AGENT, "Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(req, timeout=30.0) as resp, open(dest_path, "wb") as out_f:
+            total = int(resp.headers.get("Content-Length") or expected_size or 0)
+            downloaded = 0
+            last_report = 0.0
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Güncelleme indirme işlemi iptal edildi.")
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                downloaded += len(chunk)
+                now = time.monotonic()
+                if progress_cb is not None and (now - last_report >= 0.06 or (total and downloaded >= total)):
+                    last_report = now
+                    if total > 0:
+                        frac = min(1.0, downloaded / total)
+                        mb_d = downloaded / (1024 * 1024)
+                        mb_t = total / (1024 * 1024)
+                        size_txt = f"{downloaded // 1024} / {total // 1024} KB" if total < 1024 * 1024 else f"{mb_d:.1f} / {mb_t:.1f} MB"
+                        progress_cb(frac * 0.78, f"İndiriliyor: {size_txt} (%{int(frac * 100)})")
+                    else:
+                        progress_cb(0.45, f"İndiriliyor: {downloaded // 1024} KB...")
+
+    def download_and_apply_update(
+        self,
+        info: UpdateCheckResult,
+        progress_cb: Callable[[float, str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[str, str]:
+        """
+        Güncellemeyi indirir, doğrular ve uygular.
+        Dönüş: (sonuç_türü, hedef_yol_veya_mesaj)
+        - ('overlay_installed', overlay_dir): Hızlı kod katmanı kuruldu; yeniden başlatma yeterli.
+        - ('installer_ready', setup_exe_path): Tam kurulum EXE indirildi ve doğrulandı.
+        """
+        if not info.has_update or not info.download_url:
+            raise ValueError("Uygulanacak geçerli bir güncelleme bilgisi yok.")
+
+        if info.delivery_kind == "patch_zip":
+            return self._install_patch_zip(info, progress_cb=progress_cb, cancel_event=cancel_event)
+        if info.delivery_kind == "installer_exe":
+            return self._prepare_installer_exe(info, progress_cb=progress_cb, cancel_event=cancel_event)
+        raise ValueError(f"Bilinmeyen güncelleme paket türü: {info.delivery_kind}")
+
+    def _install_patch_zip(
+        self,
+        info: UpdateCheckResult,
+        progress_cb: Callable[[float, str], None] | None,
+        cancel_event: threading.Event | None,
+    ) -> tuple[str, str]:
+        update_root = get_app_update_root()
+        os.makedirs(update_root, exist_ok=True)
+        staging_dir = os.path.join(update_root, "app_update_staging")
+        final_dir = os.path.join(update_root, "app_update")
+        backup_dir = os.path.join(update_root, "app_update_prev")
+
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        os.makedirs(staging_dir, exist_ok=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = os.path.join(tmp, "update_pkg.zip")
+            if progress_cb is not None:
+                progress_cb(0.05, f"v{info.remote_version} güncelleme paketi indiriliyor...")
+            self._download_to_file(
+                info.download_url,
+                zip_path,
+                expected_size=info.size_bytes,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+
+            if info.sha256:
+                actual_sha = _compute_file_sha256(zip_path)
+                if actual_sha.lower() != info.sha256.lower():
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    raise RuntimeError(
+                        "İndirilen güncelleme paketinin bütünlük doğrulaması (SHA-256) başarısız oldu!"
+                    )
+
+            if progress_cb is not None:
+                progress_cb(0.84, "Paket doğrulanıyor ve çıkartılıyor...")
+
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = [n.replace("\\", "/") for n in zf.namelist() if not n.endswith("/")]
+                # Hem doğrudan 'pdf_editor/__init__.py' hem de GitHub zipball '<repo>-<branch>/pdf_editor/__init__.py' destekle
+                prefix = None
+                for nm in names:
+                    if nm == "pdf_editor/__init__.py":
+                        prefix = ""
+                        break
+                    if nm.endswith("/pdf_editor/__init__.py"):
+                        prefix = nm[: -len("pdf_editor/__init__.py")]
+                        break
+                if prefix is None:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    raise RuntimeError("Güncelleme arşivi içinde geçerli 'pdf_editor' modülü bulunamadı.")
+
+                extracted_py_files: list[str] = []
+                abs_staging = os.path.abspath(staging_dir)
+                for member in zf.infolist():
+                    norm_name = member.filename.replace("\\", "/")
+                    if norm_name.endswith("/") or not norm_name.startswith(prefix + "pdf_editor/"):
+                        continue
+                    rel_target = norm_name[len(prefix) :]
+                    dest_file = os.path.abspath(os.path.join(staging_dir, rel_target))
+                    if os.path.commonpath([abs_staging, dest_file]) != abs_staging:
+                        shutil.rmtree(staging_dir, ignore_errors=True)
+                        raise RuntimeError("Güvenlik hatası: Arşivde geçersiz dosya yolu tespit edildi.")
+                    os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+                    with zf.open(member, "r") as src_f, open(dest_file, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                    if dest_file.endswith(".py"):
+                        extracted_py_files.append(dest_file)
+
+                if not extracted_py_files:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    raise RuntimeError("Güncelleme paketinden hiçbir Python modülü çıkarılamadı.")
+
+                # Aktifleştirmeden önce tüm Python dosyalarının sözdizimi sağlamlığını doğrula!
+                for py_file in extracted_py_files:
+                    with open(py_file, "rb") as pf:
+                        src_bytes = pf.read()
+                    compile(src_bytes, py_file, "exec")
+
+            meta = {
+                "version": info.remote_version,
+                "min_runtime_version": info.min_runtime_version or RUNTIME_VERSION,
+                "installed_at": datetime.now(timezone.utc).isoformat(),
+                "source": info.source_label,
+                "notes": info.release_notes,
+            }
+            with open(os.path.join(staging_dir, "overlay_meta.json"), "w", encoding="utf-8") as mf:
+                json.dump(meta, mf, ensure_ascii=False, indent=2)
+
+        if progress_cb is not None:
+            progress_cb(0.95, "Yeni sürüm devreye alınıyor...")
+
+        shutil.rmtree(backup_dir, ignore_errors=True)
+        try:
+            if os.path.isdir(final_dir):
+                os.replace(final_dir, backup_dir)
+            os.replace(staging_dir, final_dir)
+        except Exception:
+            if not os.path.isdir(final_dir) and os.path.isdir(backup_dir):
+                try:
+                    os.replace(backup_dir, final_dir)
+                except Exception:
+                    pass
+            raise
+        finally:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+        if progress_cb is not None:
+            progress_cb(1.0, f"✓ v{info.remote_version} güncellemesi hazır!")
+        return "overlay_installed", final_dir
+
+    def _prepare_installer_exe(
+        self,
+        info: UpdateCheckResult,
+        progress_cb: Callable[[float, str], None] | None,
+        cancel_event: threading.Event | None,
+    ) -> tuple[str, str]:
+        out_exe = os.path.join(tempfile.gettempdir(), f"PDF_Duzenleyici_Pro_Update_{info.remote_version}.exe")
+        if progress_cb is not None:
+            progress_cb(0.04, f"v{info.remote_version} kurulum paketi indiriliyor...")
+        self._download_to_file(
+            info.download_url,
+            out_exe,
+            expected_size=info.size_bytes,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+        )
+        with open(out_exe, "rb") as f:
+            magic = f.read(2)
+        if magic != b"MZ":
+            try:
+                os.remove(out_exe)
+            except Exception:
+                pass
+            raise RuntimeError("İndirilen dosya geçerli bir Windows kurulum (.exe) dosyası değil.")
+
+        if info.sha256:
+            actual_sha = _compute_file_sha256(out_exe)
+            if actual_sha.lower() != info.sha256.lower():
+                try:
+                    os.remove(out_exe)
+                except Exception:
+                    pass
+                raise RuntimeError("İndirilen kurulum EXE dosyasının SHA-256 doğrulaması başarısız oldu!")
+
+        if progress_cb is not None:
+            progress_cb(1.0, f"✓ v{info.remote_version} kurulum paketi hazır!")
+        return "installer_ready", out_exe
+
+    @staticmethod
+    def reset_active_overlay():
+        """Kurulu uzaktan güncelleme katmanını kaldırıp EXE'nin gömülü sürümüne geri döndürür."""
+        overlay_dir = os.path.join(get_app_update_root(), "app_update")
+        if os.path.isdir(overlay_dir):
+            shutil.rmtree(overlay_dir, ignore_errors=True)
+
+
+def launch_restart_or_installer(
+    apply_kind: str,
+    target_path: str = "",
+    reopen_pdf_path: str | None = None,
+):
+    """
+    Mevcut uygulama kapanırken yeni sürümü otomatik olarak başlatır:
+    - 'overlay_installed': Doğrudan mevcut EXE'yi (veya Python betiğini) yeni katmanla yeniden başlatır.
+    - 'installer_ready': Arka planda sessiz kurulum EXE'sini çalıştırıp tamamlanınca uygulamayı tekrar açar.
+    """
+    pid = os.getpid()
+    is_frozen = bool(getattr(sys, "frozen", False))
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+    if apply_kind == "installer_ready" and sys.platform == "win32":
+        install_exe = os.path.join(
+            os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+            "Programs",
+            "PDF Duzenleyici Pro",
+            "PDF Duzenleyici Pro.exe",
+        )
+        ps_helper = os.path.join(tempfile.gettempdir(), f"pdfpro_run_setup_{pid}.ps1")
+        pdf_arg = f'"{reopen_pdf_path}"' if reopen_pdf_path and os.path.isfile(reopen_pdf_path) else ""
+        overlay_dir = os.path.join(get_app_update_root(), "app_update")
+        script = (
+            f"try {{ Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue }} catch {{}}\n"
+            f"Start-Sleep -Milliseconds 350\n"
+            f"if (Test-Path -LiteralPath '{overlay_dir}') {{ Remove-Item -LiteralPath '{overlay_dir}' -Recurse -Force -ErrorAction SilentlyContinue }}\n"
+            f"Start-Process -FilePath '{target_path}' -ArgumentList '/Q','/C:\"wscript.exe kur_gizli.vbs -Silent\"' -Wait\n"
+            f"if (Test-Path -LiteralPath '{install_exe}') {{\n"
+            + (
+                f"    Start-Process -FilePath '{install_exe}' -ArgumentList '{pdf_arg}'\n"
+                if pdf_arg
+                else f"    Start-Process -FilePath '{install_exe}'\n"
+            )
+            + "}\n"
+        )
+        with open(ps_helper, "w", encoding="utf-8-sig") as f:
+            f.write(script)
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps_helper],
+            creationflags=no_win,
+        )
+        return
+
+    # Hızlı Katman (Overlay) Yeniden Başlatma
+    if is_frozen:
+        cmd = [sys.executable]
+    else:
+        main_script = os.path.abspath(sys.argv[0] or "main.py")
+        cmd = [sys.executable, main_script]
+    if reopen_pdf_path and os.path.isfile(reopen_pdf_path):
+        cmd.append(reopen_pdf_path)
+    subprocess.Popen(cmd, close_fds=True)
+
+
+def build_release_update_artifacts(
+    project_root: str,
+    out_dir: str,
+    version: str,
+    notes: str = "",
+    min_runtime_version: str = RUNTIME_VERSION,
+    patch_url_override: str = "",
+    installer_exe_path: str = "",
+    installer_url_override: str = "",
+) -> dict:
+    """
+    Geliştirici yayın aracı: 'pdf_editor/' kaynak ağacını ~250 KB'lık doğrulanmış
+    'guncelleme_paketi.zip' arşivine paketler ve 'update_manifest.json' üretir.
+    """
+    pkg_src = os.path.join(project_root, "pdf_editor")
+    if not os.path.isdir(pkg_src):
+        raise FileNotFoundError(f"pdf_editor paket klasörü bulunamadı: {pkg_src}")
+
+    os.makedirs(out_dir, exist_ok=True)
+    zip_name = "guncelleme_paketi.zip"
+    zip_out = os.path.join(out_dir, zip_name)
+
+    with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for root, dirs, files in os.walk(pkg_src):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
+            for fn in sorted(files):
+                if fn.endswith((".pyc", ".pyo")):
+                    continue
+                full_p = os.path.join(root, fn)
+                rel_p = os.path.relpath(full_p, project_root).replace("\\", "/")
+                zf.write(full_p, arcname=rel_p)
+
+    patch_sha = _compute_file_sha256(zip_out)
+    patch_size = os.path.getsize(zip_out)
+
+    root_manifest = os.path.join(project_root, "update_manifest.json")
+    out_manifest = os.path.join(out_dir, "update_manifest.json")
+
+    def _make_manifest(patch_rel: str, inst_rel: str) -> dict:
+        m: dict = {
+            "version": version.lstrip("vV"),
+            "min_runtime_version": min_runtime_version.lstrip("vV"),
+            "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "notes": notes.strip() or f"PDF Düzenleyici Pro v{version.lstrip('vV')} güncellemesi.",
+            "patch_url": patch_url_override or patch_rel,
+            "patch_sha256": patch_sha,
+            "patch_size": patch_size,
+        }
+        if installer_exe_path and os.path.isfile(installer_exe_path):
+            m["installer_url"] = installer_url_override or inst_rel
+            m["installer_sha256"] = _compute_file_sha256(installer_exe_path)
+            m["installer_size"] = os.path.getsize(installer_exe_path)
+        elif installer_url_override:
+            m["installer_url"] = installer_url_override
+        return m
+
+    manifest_root_data = _make_manifest(
+        f"Cikti/{zip_name}",
+        f"Cikti/{os.path.basename(installer_exe_path)}" if installer_exe_path else "",
+    )
+    manifest_out_data = _make_manifest(
+        zip_name,
+        os.path.basename(installer_exe_path) if installer_exe_path else "",
+    )
+
+    with open(root_manifest, "w", encoding="utf-8") as f:
+        json.dump(manifest_root_data, f, ensure_ascii=False, indent=2)
+    with open(out_manifest, "w", encoding="utf-8") as f:
+        json.dump(manifest_out_data, f, ensure_ascii=False, indent=2)
+
+    manifest = manifest_root_data
+
+    return {
+        "zip_path": zip_out,
+        "root_manifest": root_manifest,
+        "out_manifest": out_manifest,
+        "manifest": manifest,
+    }

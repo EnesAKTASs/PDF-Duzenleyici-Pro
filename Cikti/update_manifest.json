@@ -1,0 +1,12 @@
+{
+  "version": "2.2.1",
+  "min_runtime_version": "2.2.0",
+  "published_at": "2026-12-13 11:53 UTC",
+  "notes": "v2.2.1: Üst şerit kayma/kırpılma sorunu giderildi, yazı tipleri ve ikonlar büyütüldü, 'Dosya' açılır menüsü (Aç / Kaydet / Farklı Kaydet) eklendi.",
+  "patch_url": "guncelleme_paketi.zip",
+  "patch_sha256": "9d1f0f5f238d52694db4955bc14525218355b23245244459aab413532a736f9a",
+  "patch_size": 252549,
+  "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
+  "installer_sha256": "ef8eea02317191b61ce44b64c989da9786195f3b3755f41502b5e81cbedfdda0",
+  "installer_size": 77139968
+}

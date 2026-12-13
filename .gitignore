@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.tmp
+*.bak
+sumatrapdf-master/
+Cikti/*.exe
+build/
+dist/
+.vscode/
+.idea/

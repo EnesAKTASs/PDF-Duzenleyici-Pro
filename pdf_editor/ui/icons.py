@@ -1,0 +1,474 @@
+"""Programatik vektörel/raster modern araç çubuğu ikon üreticisi."""
+
+import customtkinter as ctk
+from PIL import Image, ImageDraw
+
+
+_RESIZED_ICON_PIL_CACHE: dict[str, tuple[Image.Image, int]] | None = None
+
+
+def create_modern_icons() -> dict[str, ctk.CTkImage]:
+    """Uygulama araç çubuğu ve görünüm modları için renkli CTkImage ikonlarını oluşturur (PIL önbellekli)."""
+    global _RESIZED_ICON_PIL_CACHE
+    if _RESIZED_ICON_PIL_CACHE is not None:
+        return {
+            key: ctk.CTkImage(light_image=pil_img, size=(sz, sz))
+            for key, (pil_img, sz) in _RESIZED_ICON_PIL_CACHE.items()
+        }
+
+    size = 64
+    pil_store: dict[str, tuple[Image.Image, int]] = {}
+
+    def to_ctk(img: Image.Image, target_size: int = 20, cache_key: str = "") -> ctk.CTkImage:
+        resized = img.resize((target_size, target_size), Image.Resampling.LANCZOS)
+        if cache_key:
+            pil_store[cache_key] = (resized, target_size)
+        return ctk.CTkImage(light_image=resized, size=(target_size, target_size))
+
+    def set_icon(key: str, img: Image.Image, std_size: int = 18, with_large: bool = False):
+        icons[key] = to_ctk(img, std_size)
+        if with_large:
+            icons[f"lg_{key}"] = to_ctk(img, 28)
+
+    icons: dict[str, ctk.CTkImage] = {}
+
+    # Gezinme (Mavi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 10, 58, 54], radius=10, fill="#DBEAFE", outline="#3B82F6", width=4)
+    d.rounded_rectangle([6, 10, 24, 54], radius=8, fill="#3B82F6")
+    d.line([32, 22, 50, 22], fill="#3B82F6", width=4)
+    d.line([32, 32, 50, 32], fill="#60A5FA", width=4)
+    d.line([32, 42, 45, 42], fill="#60A5FA", width=4)
+    icons["nav"] = to_ctk(im, 20)
+
+    # PDF Aç (Turuncu)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 12, 30, 30], radius=6, fill="#EA580C")
+    d.rounded_rectangle([6, 20, 58, 52], radius=9, fill="#F59E0B", outline="#C2410C", width=3)
+    d.rounded_rectangle([14, 28, 50, 46], radius=4, fill="#FEF3C7")
+    icons["open"] = to_ctk(im, 20)
+
+    # Not Paneli (Zümrüt Yeşili)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([12, 8, 54, 56], radius=9, fill="#D1FAE5", outline="#10B981", width=4)
+    d.rectangle([12, 8, 22, 56], fill="#10B981")
+    d.line([28, 22, 46, 22], fill="#059669", width=4)
+    d.line([28, 32, 46, 32], fill="#059669", width=4)
+    d.line([28, 42, 40, 42], fill="#34D399", width=4)
+    icons["notes"] = to_ctk(im, 20)
+
+    # Araçlar (Mor)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 8, 29, 29], radius=6, fill="#8B5CF6")
+    d.rounded_rectangle([35, 8, 56, 29], radius=6, fill="#A78BFA")
+    d.rounded_rectangle([8, 35, 29, 56], radius=6, fill="#A78BFA")
+    d.rounded_rectangle([35, 35, 56, 56], radius=6, fill="#7C3AED")
+    set_icon("tools", im, 20, with_large=True)
+
+    # Döndür (Gök Mavisi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.arc([10, 10, 54, 54], start=35, end=315, fill="#0284C7", width=6)
+    d.polygon([(52, 12), (56, 28), (40, 24)], fill="#0284C7")
+    set_icon("rotate", im, 18, with_large=True)
+
+    # Tam Ekran
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = "#475569"
+    d.line([10, 24, 10, 10, 24, 10], fill=c, width=6)
+    d.line([40, 10, 54, 10, 54, 24], fill=c, width=6)
+    d.line([10, 40, 10, 54, 24, 54], fill=c, width=6)
+    d.line([40, 54, 54, 54, 54, 40], fill=c, width=6)
+    set_icon("fullscreen", im, 18, with_large=True)
+
+    # Seçim İmleci (Mavi Ok)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(16, 8), (16, 52), (28, 40), (38, 56), (45, 52), (35, 36), (50, 36)], fill="#3B82F6", outline="#1D4ED8", width=3)
+    set_icon("cursor", im, 18, with_large=True)
+
+    # Metin Kutusu (Camgöbeği [T])
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 10, 56, 54], radius=9, fill="#E0F2FE", outline="#0284C7", width=4)
+    d.line([20, 22, 44, 22], fill="#0369A1", width=6)
+    d.line([32, 22, 32, 45], fill="#0369A1", width=6)
+    set_icon("textbox", im, 18, with_large=True)
+
+    # Yapışkan Not (Altın Sarısı Konuşma/Not Balonu)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 8, 56, 46], radius=10, fill="#FEF3C7", outline="#D97706", width=4)
+    d.polygon([(18, 46), (14, 58), (30, 46)], fill="#FEF3C7", outline="#D97706")
+    d.line([18, 22, 46, 22], fill="#D97706", width=4)
+    d.line([18, 32, 38, 32], fill="#F59E0B", width=4)
+    set_icon("sticky", im, 18, with_large=True)
+
+    # Kalem (Modern Şık Çift Tonlu Dolma/Stilus Kalem + Akıcı Mürekkep Çizgisi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    # Alt mürekkep izi
+    d.line([10, 54, 34, 54], fill="#EA580C", width=5)
+    # Gövde (koyu lacivert-arduvaz şık stilus gövde)
+    d.polygon([(19, 43), (45, 17), (53, 25), (27, 51)], fill="#334155", outline="#1E293B", width=2)
+    # Parlak vurgulu yan şerit + altın halka
+    d.line([25, 42, 46, 21], fill="#64748B", width=3)
+    d.polygon([(43, 19), (49, 13), (57, 21), (51, 27)], fill="#F97316", outline="#C2410C", width=2)
+    d.line([40, 22, 48, 30], fill="#FBBF24", width=4)
+    # Uç konisi (altın/şampanya uç + yarık + siyah sivri nokta)
+    d.polygon([(11, 52), (19, 41), (29, 51)], fill="#FDE68A", outline="#B45309", width=2)
+    d.line([14, 49, 21, 45], fill="#92400E", width=2)
+    d.polygon([(9, 55), (14, 47), (17, 50)], fill="#0F172A")
+    set_icon("pen", im, 19, with_large=True)
+
+    # Silgi (Pembe Çift Renkli Silgi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(10, 44), (32, 18), (52, 30), (30, 56)], fill="#FBCFE8", outline="#9D174D", width=3)
+    d.polygon([(22, 30), (32, 18), (52, 30), (42, 42)], fill="#F472B6", outline="#9D174D", width=3)
+    d.line([12, 56, 52, 56], fill="#9D174D", width=4)
+    set_icon("eraser", im, 16, with_large=True)
+
+    # Arama Büyüteci (Ctrl+F)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 42, 42], outline="#475569", width=5, fill="#E2E8F0")
+    d.line([38, 38, 54, 54], fill="#334155", width=7)
+    icons["search"] = to_ctk(im, 16)
+
+    # AI Bağlamsal Çeviri İkonu (İki Kart: A ↔ Ç / Küre Çizgileri)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 8, 36, 38], radius=7, fill="#DBEAFE", outline="#2563EB", width=3)
+    d.line([15, 29, 21, 14, 27, 29], fill="#1D4ED8", width=3)
+    d.line([17, 24, 25, 24], fill="#1D4ED8", width=3)
+    d.rounded_rectangle([28, 26, 58, 56], radius=7, fill="#EDE9FE", outline="#7C3AED", width=3)
+    d.arc([35, 32, 51, 48], start=35, end=310, fill="#6D28D9", width=4)
+    d.ellipse([41, 49, 45, 53], fill="#6D28D9")
+    set_icon("translate", im, 18, with_large=True)
+
+    # Kalem Uç Tipi İkonları
+    # 1. Normal (Yuvarlak Uç)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([10, 46, 28, 34, 42, 48, 54, 38], fill="#334155", width=5)
+    d.ellipse([26, 12, 44, 30], fill="#DC2626", outline="#991B1B", width=3)
+    icons["nib_round"] = to_ctk(im, 18)
+
+    # 2. Fosforlu Kalem (Eğik Kesik Uç + Saydam Sarı Bant)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 36, 56, 54], radius=4, fill=(250, 204, 21, 180))
+    d.polygon([(18, 42), (32, 12), (48, 20), (32, 46)], fill="#FDE047", outline="#B45309", width=3)
+    d.polygon([(18, 42), (24, 32), (34, 38), (28, 46)], fill="#F59E0B")
+    icons["nib_highlighter"] = to_ctk(im, 18)
+
+    # 3. Kesikli Çizgi
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([8, 34, 20, 34], fill="#2563EB", width=6)
+    d.line([26, 34, 38, 34], fill="#2563EB", width=6)
+    d.line([44, 34, 56, 34], fill="#2563EB", width=6)
+    d.line([12, 18, 52, 18], fill="#93C5FD", width=3)
+    icons["nib_dashed"] = to_ctk(im, 18)
+
+    # 4. Noktalı Çizgi
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for cx in (12, 25, 39, 52):
+        d.ellipse([cx - 5, 29, cx + 5, 39], fill="#7C3AED")
+    icons["nib_dotted"] = to_ctk(im, 18)
+
+    # 5. Kaligrafi (Dolma Kalem Ucu + Kalın/İnce Çizgi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(14, 50), (24, 24), (44, 10), (54, 20), (40, 40)], fill="#FDBA74", outline="#9A3412", width=3)
+    d.line([14, 50, 34, 30], fill="#9A3412", width=3)
+    d.ellipse([30, 26, 38, 34], fill="#9A3412")
+    d.polygon([(10, 56), (26, 46), (56, 48), (52, 56)], fill="#334155")
+    icons["nib_calligraphy"] = to_ctk(im, 18)
+
+    # Kalem Kalınlığı İkonları (2, 4, 8, 14 pt)
+    for thick_val, radius in ((2, 5), (4, 9), (8, 14), (14, 20)):
+        im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        c = size // 2
+        d.ellipse([c - radius, c - radius, c + radius, c + radius], fill="#3D332C")
+        icons[f"thick_{thick_val}"] = to_ctk(im, 16)
+
+    # Kaydet (Yeşil Disket)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 8, 56, 56], radius=8, fill="#10B981", outline="#047857", width=3)
+    d.rectangle([18, 8, 44, 24], fill="#ECFDF5")
+    d.rounded_rectangle([16, 32, 48, 52], radius=4, fill="#FFFFFF")
+    icons["save"] = to_ctk(im, 18)
+
+    # Farklı Kaydet (Mavi Disket + Köşe "+" Kopya Rozeti)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 10, 50, 54], radius=8, fill="#3B82F6", outline="#1D4ED8", width=3)
+    d.rectangle([16, 10, 38, 24], fill="#EFF6FF")
+    d.rounded_rectangle([14, 32, 42, 49], radius=4, fill="#FFFFFF")
+    d.ellipse([34, 34, 58, 58], fill="#F59E0B", outline="#B45309", width=3)
+    d.line([46, 39, 46, 53], fill="#FFFFFF", width=4)
+    d.line([39, 46, 53, 46], fill="#FFFFFF", width=4)
+    icons["save_as"] = to_ctk(im, 18)
+
+    # Doğrudan Metin Düzenleme ([T] + Düzenleme Çizgisi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 10, 52, 52], radius=8, fill="#E0F2FE", outline="#0284C7", width=3)
+    d.line([18, 22, 40, 22], fill="#0369A1", width=5)
+    d.line([29, 22, 29, 42], fill="#0369A1", width=5)
+    d.line([42, 48, 56, 34], fill="#F97316", width=6)
+    set_icon("edit_text", im, 18, with_large=True)
+
+    # Geri Al (Kavisli Ok)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.arc([12, 18, 54, 56], start=190, end=20, fill="#475569", width=5)
+    d.polygon([(8, 30), (22, 18), (24, 34)], fill="#475569")
+    set_icon("undo", im, 16, with_large=True)
+
+    # Geometrik Şekiller ve Ok Çeşitleri
+    # Dikdörtgen
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 14, 54, 50], radius=5, fill="#E0E7FF", outline="#4F46E5", width=5)
+    set_icon("shape_rect", im, 18, with_large=True)
+
+    # Elips / Daire
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 14, 54, 50], fill="#CCFBF1", outline="#0D9488", width=5)
+    set_icon("shape_ellipse", im, 18, with_large=True)
+
+    # Düz Çizgi
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([12, 50, 52, 14], fill="#334155", width=5)
+    d.ellipse([8, 44, 18, 54], fill="#334155")
+    d.ellipse([46, 10, 56, 20], fill="#334155")
+    set_icon("shape_line", im, 18, with_large=True)
+
+    # Tek Yönlü Açık Ok
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([12, 50, 50, 14], fill="#2563EB", width=5)
+    d.line([30, 14, 50, 14, 50, 34], fill="#2563EB", width=5)
+    set_icon("shape_arrow_open", im, 18, with_large=True)
+
+    # Dolgulu Üçgen Başlı Ok
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([12, 50, 40, 24], fill="#EA580C", width=5)
+    d.polygon([(53, 11), (28, 16), (46, 34)], fill="#EA580C")
+    set_icon("shape_arrow_closed", im, 18, with_large=True)
+
+    # Çift Yönlü Ok
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([14, 32, 50, 32], fill="#7C3AED", width=5)
+    d.polygon([(6, 32), (22, 20), (22, 44)], fill="#7C3AED")
+    d.polygon([(58, 32), (42, 20), (42, 44)], fill="#7C3AED")
+    set_icon("shape_arrow_double", im, 18, with_large=True)
+
+    # Görünüm Modları
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([16, 8, 48, 56], radius=5, fill="#FFFDF9", outline="#4A3E36", width=4)
+    d.line([23, 20, 41, 20], fill="#9C8F82", width=4)
+    d.line([23, 30, 41, 30], fill="#9C8F82", width=4)
+    d.line([23, 40, 35, 40], fill="#9C8F82", width=4)
+    set_icon("mode_single", im, 18, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 12, 30, 52], radius=4, fill="#FFFDF9", outline="#4A3E36", width=4)
+    d.rounded_rectangle([34, 12, 58, 52], radius=4, fill="#FFFDF9", outline="#4A3E36", width=4)
+    d.line([12, 24, 24, 24], fill="#9C8F82", width=3)
+    d.line([40, 24, 52, 24], fill="#9C8F82", width=3)
+    set_icon("mode_double", im, 18, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([16, 4, 48, 28], radius=4, fill="#FFFDF9", outline="#4A3E36", width=4)
+    d.rounded_rectangle([16, 36, 48, 60], radius=4, fill="#FFFDF9", outline="#4A3E36", width=4)
+    set_icon("mode_continuous", im, 18, with_large=True)
+
+    # Şerit Ek İkonları (Foxit Tarzı Masaüstü Şerit)
+    # Sayfaya Sığdır
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([12, 8, 52, 56], radius=6, fill="#F8FAFC", outline="#475569", width=4)
+    d.line([20, 32, 44, 32], fill="#EA580C", width=4)
+    d.polygon([(20, 32), (28, 25), (28, 39)], fill="#EA580C")
+    d.polygon([(44, 32), (36, 25), (36, 39)], fill="#EA580C")
+    d.line([32, 16, 32, 48], fill="#64748B", width=3)
+    set_icon("fit_page", im, 18, with_large=True)
+
+    # Genişliğe Sığdır
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 12, 56, 52], radius=6, fill="#F8FAFC", outline="#475569", width=4)
+    d.line([16, 32, 48, 32], fill="#2563EB", width=4)
+    d.polygon([(14, 32), (24, 24), (24, 40)], fill="#2563EB")
+    d.polygon([(50, 32), (40, 24), (40, 40)], fill="#2563EB")
+    set_icon("fit_width", im, 18, with_large=True)
+
+    # Bağlantı Geri Dönüş (Yeşil Sol Ok)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([8, 8, 56, 56], fill="#ECFDF5", outline="#10B981", width=3)
+    d.line([22, 32, 46, 32], fill="#059669", width=5)
+    d.polygon([(16, 32), (30, 20), (30, 44)], fill="#059669")
+    set_icon("back_nav", im, 16, with_large=True)
+
+    # Vurgula / Altını Çiz / Üstünü Çiz (Foxit Comment Stili)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 12, 56, 52], radius=8, fill="#FEF08A", outline="#CA8A04", width=3)
+    d.line([20, 42, 32, 18, 44, 42], fill="#713F12", width=5)
+    d.line([24, 34, 40, 34], fill="#713F12", width=4)
+    set_icon("markup_highlight", im, 16, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 10, 56, 54], radius=8, fill="#EFF6FF", outline="#3B82F6", width=3)
+    d.line([22, 18, 22, 34], fill="#1D4ED8", width=4)
+    d.line([42, 18, 42, 34], fill="#1D4ED8", width=4)
+    d.arc([22, 24, 42, 40], start=0, end=180, fill="#1D4ED8", width=4)
+    d.line([16, 46, 48, 46], fill="#2563EB", width=5)
+    set_icon("markup_underline", im, 16, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 10, 56, 54], radius=8, fill="#FEF2F2", outline="#EF4444", width=3)
+    d.line([20, 22, 44, 22], fill="#991B1B", width=5)
+    d.line([32, 22, 32, 46], fill="#991B1B", width=5)
+    d.line([14, 33, 50, 33], fill="#DC2626", width=5)
+    set_icon("markup_strikeout", im, 16, with_large=True)
+
+    # Okuma Teması (Güneş / Ay)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([20, 20, 44, 44], fill="#F59E0B", outline="#B45309", width=3)
+    for px, py, qx, qy in ((32, 8, 32, 15), (32, 49, 32, 56), (8, 32, 15, 32), (49, 32, 56, 32), (15, 15, 20, 20), (44, 44, 49, 49), (49, 15, 44, 20), (15, 49, 20, 44)):
+        d.line([px, py, qx, qy], fill="#D97706", width=4)
+    set_icon("theme_mode", im, 18, with_large=True)
+
+    # Not Dışa Aktar (.md)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([12, 8, 52, 56], radius=6, fill="#ECFDF5", outline="#059669", width=4)
+    d.line([32, 20, 32, 42], fill="#047857", width=5)
+    d.polygon([(22, 34), (42, 34), (32, 46)], fill="#047857")
+    set_icon("export_doc", im, 18, with_large=True)
+
+    # Büyüteç + Yakınlaştır / Uzaklaştır
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 42, 42], outline="#334155", width=4, fill="#F1F5F9")
+    d.line([38, 38, 54, 54], fill="#334155", width=6)
+    d.line([19, 26, 33, 26], fill="#2563EB", width=4)
+    d.line([26, 19, 26, 33], fill="#2563EB", width=4)
+    icons["zoom_in"] = to_ctk(im, 16)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 42, 42], outline="#334155", width=4, fill="#F1F5F9")
+    d.line([38, 38, 54, 54], fill="#334155", width=6)
+    d.line([19, 26, 33, 26], fill="#DC2626", width=4)
+    icons["zoom_out"] = to_ctk(im, 16)
+
+    # Windows Yerleşik OCR (Belge + Tarama Çizgisi + Büyüteç)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 8, 48, 56], radius=6, fill="#ECFEFF", outline="#0891B2", width=4)
+    d.line([18, 20, 40, 20], fill="#0E7490", width=4)
+    d.line([18, 30, 36, 30], fill="#0E7490", width=4)
+    d.line([6, 38, 52, 38], fill="#F97316", width=4)
+    d.ellipse([32, 32, 56, 56], fill="#CCFBF1", outline="#0F766E", width=4)
+    d.line([44, 38, 44, 50], fill="#0F766E", width=3)
+    d.line([38, 44, 50, 44], fill="#0F766E", width=3)
+    set_icon("ocr", im, 18, with_large=True)
+
+    # Şerit Sekme İkonları (Giriş, Yorum & Not, Çizim & Şekil, Görünüm)
+    # 1) Giriş (Ev İkonu — Turuncu)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(32, 8), (6, 30), (14, 30), (14, 56), (50, 56), (50, 30), (58, 30)], fill="#FFEDD5", outline="#EA580C", width=4)
+    d.rounded_rectangle([26, 36, 38, 56], radius=3, fill="#EA580C")
+    icons["tab_home"] = to_ctk(im, 18)
+
+    # 2) Yorum & Not (Konuşma Balonu — Kehribar / Mavi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 10, 56, 44], radius=10, fill="#FEF3C7", outline="#D97706", width=4)
+    d.polygon([(18, 44), (30, 44), (16, 56)], fill="#FEF3C7", outline="#D97706")
+    d.line([18, 22, 46, 22], fill="#B45309", width=4)
+    d.line([18, 32, 38, 32], fill="#D97706", width=4)
+    icons["tab_comment"] = to_ctk(im, 18)
+
+    # 3) Çizim & Şekil (Geometrik Şekiller + Kalem — İndigo / Turkuaz)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 22, 36, 50], radius=5, fill="#E0E7FF", outline="#4F46E5", width=4)
+    d.ellipse([26, 10, 56, 40], fill="#CCFBF1", outline="#0D9488", width=4)
+    d.polygon([(36, 56), (50, 34), (58, 56)], fill="#FDE68A", outline="#D97706", width=3)
+    icons["tab_draw"] = to_ctk(im, 18)
+
+    # 4) Görünüm (Göz / Sayfa İnceleme — Zümrüt / Mavi)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(6, 32), (20, 16), (44, 16), (58, 32), (44, 48), (20, 48)], fill="#EFF6FF", outline="#2563EB", width=4)
+    d.ellipse([22, 22, 42, 42], fill="#3B82F6", outline="#1D4ED8", width=3)
+    d.ellipse([28, 28, 34, 34], fill="#FFFFFF")
+    icons["tab_view"] = to_ctk(im, 18)
+
+    # Dosya Menüsü İkonu (Foxit Tarzı Beyaz/Krem Klasör-Sayfa İkonu)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([12, 8, 52, 56], radius=6, fill="#FFFFFF", outline="#FFF7ED", width=3)
+    d.polygon([(38, 8), (52, 22), (38, 22)], fill="#FDBA74")
+    d.line([20, 28, 44, 28], fill="#EA580C", width=4)
+    d.line([20, 38, 44, 38], fill="#EA580C", width=4)
+    d.line([20, 48, 36, 48], fill="#FB923C", width=4)
+    icons["file_menu"] = to_ctk(im, 18)
+
+    # Sekme Kapat (Kırmızı Daire İçinde Çarpı)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 54, 54], fill="#FEE2E2", outline="#DC2626", width=4)
+    d.line([22, 22, 42, 42], fill="#B91C1C", width=5)
+    d.line([42, 22, 22, 42], fill="#B91C1C", width=5)
+    icons["close_tab"] = to_ctk(im, 18)
+
+    # Uzaktan Güncelleme İkonu (Bulut + İndirme/Yenileme Oku)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 54, 54], fill="#ECFDF5", outline="#059669", width=4)
+    d.line([32, 18, 32, 40], fill="#047857", width=5)
+    d.polygon([(20, 32), (44, 32), (32, 46)], fill="#047857")
+    set_icon("update", im, 18, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([8, 10, 52, 54], fill="#FEF3C7", outline="#EA580C", width=4)
+    d.line([30, 18, 30, 40], fill="#C2410C", width=5)
+    d.polygon([(18, 32), (42, 32), (30, 46)], fill="#C2410C")
+    d.ellipse([42, 6, 58, 22], fill="#16A34A", outline="#FFFFFF", width=2)
+    icons["update_badge"] = to_ctk(im, 18)
+
+    _RESIZED_ICON_PIL_CACHE = {
+        k: (v._light_image, int(v._size[0]))
+        for k, v in icons.items()
+        if getattr(v, "_light_image", None) is not None
+    }
+    return icons

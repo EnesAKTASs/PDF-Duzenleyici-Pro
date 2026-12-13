@@ -1,0 +1,854 @@
+"""Sekme 1: Görsel Sayfa Düzenleme (sıralama, döndürme, silme, boş sayfa temizleme)."""
+
+import os
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+import customtkinter as ctk
+from PIL import Image, ImageTk
+import pymupdf
+
+from pdf_editor.config.theme import COLORS, FONT_FAMILY, TAB_GRID_TITLE
+from pdf_editor.core.pdf_helpers import EncryptedPDFError, is_same_path, open_pdf_checked
+from pdf_editor.services.pdf_operations import (
+    detect_blank_pages,
+    render_page_thumbnail_pil,
+    save_arranged_pdf,
+)
+from pdf_editor.ui.widgets import ModernTooltip
+
+
+class GridArrangeTab:
+    """Görsel sayfa ızgarası ile sayfa sıralama, döndürme ve silme sekmesi."""
+
+    def __init__(self, parent, window: ctk.CTkToplevel, set_status):
+        self.parent = parent
+        self.window = window
+        self.set_status = set_status
+
+        self.grid_file_path: str | None = None
+        self.pages_data: list[dict] = []
+        self.initial_pages_state: list[dict] = []
+        self.hover_timer: str | None = None
+        self.preview_popup: tk.Toplevel | None = None
+        self.is_loading_grid: bool = False
+        self._grid_load_gen: int = 0
+        self._last_cols: int = 4
+        self._rendered_cols: int = 4
+
+        self._thumb_cache: dict[int, Image.Image] = {}
+        self._photo_cache: dict[tuple[int, int], ImageTk.PhotoImage] = {}
+        self._card_widgets: list[dict] = []
+        self._resize_job: str | None = None
+        self._card_batch_job: str | None = None
+        self._is_busy_op: bool = False
+
+        self._build_ui()
+
+    def _build_ui(self):
+        self.parent.grid_columnconfigure(0, weight=1)
+        self.parent.grid_rowconfigure(1, weight=1)
+
+        top_bar = ctk.CTkFrame(
+            self.parent,
+            corner_radius=14,
+            fg_color=COLORS["bg_surface"],
+            border_width=1,
+            border_color=COLORS["border"],
+        )
+        top_bar.grid(row=0, column=0, sticky="ew", padx=10, pady=(6, 8))
+
+        ctk.CTkButton(
+            top_bar,
+            text="PDF Dosyası Seç",
+            command=self.select_grid_file,
+            width=140,
+            height=34,
+            corner_radius=10,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
+            fg_color=COLORS["peach_bg"],
+            hover_color=COLORS["peach_hover"],
+            border_width=1,
+            border_color=COLORS["peach_border"],
+            text_color=COLORS["peach_text"],
+        ).pack(side="left", padx=10, pady=8)
+
+        self.grid_file_label = ctk.CTkLabel(
+            top_bar,
+            text="Henüz bir PDF seçilmedi.",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13),
+            text_color=COLORS["text_muted"],
+        )
+        self.grid_file_label.pack(side="left", padx=6, pady=8)
+
+        self.btn_auto_blank = ctk.CTkButton(
+            top_bar,
+            text="Boşları Sil",
+            command=self.detect_and_delete_blank_pages,
+            width=90,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["honey_bg"],
+            hover_color=COLORS["honey_hover"],
+            border_width=1,
+            border_color=COLORS["honey_border"],
+            text_color=COLORS["honey_text"],
+        )
+        self.btn_auto_blank.pack(side="right", padx=(4, 10), pady=8)
+        ModernTooltip(self.btn_auto_blank, "Belgedeki boş/beyaz sayfaları otomatik bulup sorar")
+
+        self.btn_reverse = ctk.CTkButton(
+            top_bar,
+            text="Ters Çevir",
+            command=self.reverse_pages_order,
+            width=85,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            border_width=1,
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["sand_text"],
+        )
+        self.btn_reverse.pack(side="right", padx=4, pady=8)
+        ModernTooltip(self.btn_reverse, "Sayfa sırasını baştan sona tersine çevirir")
+
+        self.btn_batch_delete = ctk.CTkButton(
+            top_bar,
+            text="✕ Seçilenleri Sil",
+            command=self.batch_delete_selected,
+            width=120,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["rose_bg"],
+            hover_color=COLORS["rose_hover"],
+            border_width=1,
+            border_color=COLORS["rose_border"],
+            text_color=COLORS["rose_text"],
+        )
+        self.btn_batch_delete.pack(side="right", padx=4, pady=8)
+        ModernTooltip(self.btn_batch_delete, "Kutucuğu işaretli olan tüm sayfaları tek seferde siler")
+
+        self.btn_batch_rotate = ctk.CTkButton(
+            top_bar,
+            text="🔄 Seçilenleri Döndür",
+            command=self.batch_rotate_selected,
+            width=135,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            border_width=1,
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["sand_text"],
+        )
+        self.btn_batch_rotate.pack(side="right", padx=4, pady=8)
+        ModernTooltip(self.btn_batch_rotate, "Kutucuğu işaretli sayfaların hepsini 90° sağa döndürür")
+
+        self.btn_select_all = ctk.CTkButton(
+            top_bar,
+            text="Tümünü Seç",
+            command=self.toggle_select_all,
+            width=95,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            border_width=1,
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["sand_text"],
+        )
+        self.btn_select_all.pack(side="right", padx=4, pady=8)
+
+        self.selection_counter_label = ctk.CTkLabel(
+            top_bar,
+            text="",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            text_color=COLORS["peach_accent"],
+        )
+        self.selection_counter_label.pack(side="right", padx=8, pady=8)
+
+        container_frame = ctk.CTkFrame(
+            self.parent,
+            corner_radius=14,
+            fg_color=COLORS["bg_surface"],
+            border_width=1,
+            border_color=COLORS["border"],
+        )
+        container_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=4)
+        container_frame.grid_columnconfigure(0, weight=1)
+        container_frame.grid_rowconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(container_frame, bg=COLORS["bg_surface"], bd=0, highlightthickness=0, relief="flat")
+        self.canvas.grid(row=0, column=0, sticky="nsew", padx=(6, 0), pady=6)
+
+        self.v_scrollbar = ttk.Scrollbar(container_frame, orient="vertical", command=self.canvas.yview)
+        self.v_scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 6), pady=6)
+        self.canvas.configure(yscrollcommand=self.v_scrollbar.set)
+
+        self.grid_inner_frame = tk.Frame(self.canvas, bg=COLORS["bg_surface"])
+        self.canvas_window_id = self.canvas.create_window((0, 0), window=self.grid_inner_frame, anchor="nw")
+
+        self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        # Yalnızca araçlar penceresi içinde fare tekerleğini dinle (ana okuyucuya karışmaz)
+        self.window.bind("<MouseWheel>", self._on_mousewheel, add="+")
+
+        bottom_bar = ctk.CTkFrame(self.parent, fg_color="transparent")
+        bottom_bar.grid(row=2, column=0, sticky="ew", padx=10, pady=(8, 4))
+        bottom_bar.grid_columnconfigure(0, weight=1)
+
+        self.save_grid_btn = ctk.CTkButton(
+            bottom_bar,
+            text="Düzenlenmiş PDF'i Kaydet",
+            command=self.save_arranged_pdf,
+            height=44,
+            corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=14, weight="bold"),
+            fg_color=COLORS["sage_bg"],
+            hover_color=COLORS["sage_hover"],
+            border_width=1,
+            border_color=COLORS["sage_border"],
+            text_color=COLORS["sage_text"],
+        )
+        self.save_grid_btn.grid(row=0, column=0, sticky="ew")
+
+        self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
+
+    def has_unsaved_changes(self) -> bool:
+        if not self.grid_file_path or not self.pages_data:
+            return False
+        if len(self.pages_data) != len(self.initial_pages_state):
+            return True
+        return any(
+            p1["orig_idx"] != p2["orig_idx"] or p1["rotation"] != p2["rotation"]
+            for p1, p2 in zip(self.pages_data, self.initial_pages_state)
+        )
+
+    def _cancel_card_batch(self):
+        if self._card_batch_job is not None:
+            try:
+                self.window.after_cancel(self._card_batch_job)
+            except Exception:
+                pass
+            self._card_batch_job = None
+
+    def _prune_unused_caches(self):
+        alive_orig = {p["orig_idx"] for p in self.pages_data}
+        for k in [k for k in self._thumb_cache if k not in alive_orig]:
+            self._thumb_cache.pop(k, None)
+        for k in [k for k in self._photo_cache if k[0] not in alive_orig]:
+            self._photo_cache.pop(k, None)
+
+    def reset_workspace(self):
+        self._grid_load_gen += 1
+        self.is_loading_grid = False
+        self._is_busy_op = False
+        self._cancel_card_batch()
+        self._cancel_hover_timer()
+        self._close_preview_popup()
+        self.grid_file_path = None
+        self.pages_data.clear()
+        self.initial_pages_state.clear()
+        self._thumb_cache.clear()
+        self._photo_cache.clear()
+        self.grid_file_label.configure(text="Henüz bir PDF seçilmedi.", text_color=COLORS["text_muted"])
+        self._update_selection_counter()
+        self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
+
+    def cleanup(self):
+        self._grid_load_gen += 1
+        self._cancel_card_batch()
+        self._cancel_hover_timer()
+        self._close_preview_popup()
+        if self._resize_job is not None:
+            try:
+                self.window.after_cancel(self._resize_job)
+            except Exception:
+                pass
+            self._resize_job = None
+
+    def _on_inner_frame_configure(self, _event=None):
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _on_canvas_configure(self, event):
+        self.canvas.itemconfig(self.canvas_window_id, width=event.width)
+        if not self.pages_data or self.is_loading_grid:
+            return
+        if self._resize_job is not None:
+            self.window.after_cancel(self._resize_job)
+        self._resize_job = self.window.after(120, lambda w=event.width: self._apply_grid_resize(w))
+
+    def _apply_grid_resize(self, width: int):
+        self._resize_job = None
+        cols = max(2, width // 210)
+        if cols != self._last_cols:
+            self._last_cols = cols
+            self._render_grid_cards()
+
+    def _on_mousewheel(self, event):
+        if not self.window.winfo_exists():
+            return
+        if self.window.tabview.get() != TAB_GRID_TITLE:
+            return
+        try:
+            rx = self.canvas.winfo_rootx()
+            ry = self.canvas.winfo_rooty()
+            rw = self.canvas.winfo_width()
+            rh = self.canvas.winfo_height()
+            if rx <= event.x_root <= rx + rw and ry <= event.y_root <= ry + rh:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        except Exception:
+            pass
+
+    def _show_grid_empty_state(self, msg: str):
+        for w in self.grid_inner_frame.winfo_children():
+            w.destroy()
+        self._card_widgets.clear()
+        lbl = tk.Label(
+            self.grid_inner_frame,
+            text=msg,
+            font=(FONT_FAMILY, 12),
+            bg=COLORS["bg_surface"],
+            fg=COLORS["text_muted"],
+        )
+        lbl.pack(pady=100)
+        self._on_inner_frame_configure()
+
+    def select_grid_file(self):
+        if self.is_loading_grid:
+            return
+        path = filedialog.askopenfilename(title="Düzenlenecek PDF Dosyasını Seçin", filetypes=[("PDF Dosyaları", "*.pdf")])
+        if not path:
+            return
+        try:
+            with open_pdf_checked(path) as doc:
+                count = doc.page_count
+            self.grid_file_path = path
+            self.pages_data = [{"orig_idx": i, "rotation": 0, "selected": False} for i in range(count)]
+            self.initial_pages_state = [dict(p) for p in self.pages_data]
+            self._thumb_cache.clear()
+            self._photo_cache.clear()
+            filename = os.path.basename(path)
+            self.grid_file_label.configure(text=f"{filename}  —  (Toplam {count} sayfa)", text_color=COLORS["text_main"])
+            self._update_selection_counter()
+            self._start_async_grid_load()
+        except EncryptedPDFError:
+            messagebox.showwarning("Şifreli Dosya", "Bu PDF şifre korumalı olduğu için açılamadı.")
+        except Exception as e:
+            messagebox.showerror("Hata", f"PDF açılamadı:\n{e}")
+
+    def _start_async_grid_load(self):
+        self.set_status("Sayfalar taranıyor, lütfen bekleyin...")
+        self.is_loading_grid = True
+        self._grid_load_gen += 1
+        gen = self._grid_load_gen
+        src_path = self.grid_file_path
+        page_count = len(self.pages_data)
+
+        self._show_grid_empty_state("Sayfalar yükleniyor...")
+        self.window.dispatcher.begin_work()
+
+        def loader():
+            try:
+                loaded_thumbs: dict[int, Image.Image] = {}
+                with pymupdf.open(src_path) as doc:
+                    for i in range(page_count):
+                        if gen != self._grid_load_gen:
+                            return
+                        loaded_thumbs[i] = render_page_thumbnail_pil(doc[i], dpi=50, max_size=(160, 160))
+                self.window.dispatcher.post(self._on_async_grid_loaded, gen, loaded_thumbs)
+            except Exception as e:
+                err = str(e)
+                self.window.dispatcher.post(self._on_async_grid_error, gen, err)
+            finally:
+                self.window.dispatcher.post(self.window.dispatcher.end_work)
+
+        threading.Thread(target=loader, daemon=True).start()
+
+    def _on_async_grid_loaded(self, gen: int, loaded_thumbs: dict[int, Image.Image]):
+        if gen != self._grid_load_gen or not self.window.winfo_exists():
+            return
+        self._thumb_cache = loaded_thumbs
+
+        def _finish_load():
+            self.is_loading_grid = False
+            self.set_status(
+                f"✓ {len(self.pages_data)} sayfa hazır. Farenin tekerleğiyle kaydırabilir veya kutucuklarla toplu seçim yapabilirsiniz."
+            )
+
+        self._render_grid_cards(on_complete=_finish_load)
+
+    def _on_async_grid_error(self, gen: int, err: str):
+        if gen != self._grid_load_gen or not self.window.winfo_exists():
+            return
+        self.is_loading_grid = False
+        self.set_status("Önizlemeler oluşturulamadı.")
+        messagebox.showerror("Hata", f"Önizlemeler oluşturulamadı:\n{err}")
+
+    def _get_photo_image(self, orig_idx: int, rotation: int) -> ImageTk.PhotoImage:
+        cache_key = (orig_idx, rotation)
+        cached = self._photo_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        base_img = self._thumb_cache.get(orig_idx)
+        if base_img is None:
+            with pymupdf.open(self.grid_file_path) as doc:
+                base_img = render_page_thumbnail_pil(doc[orig_idx], dpi=50, max_size=(160, 160))
+            self._thumb_cache[orig_idx] = base_img
+        rot_img = base_img.rotate(-rotation, expand=True) if rotation != 0 else base_img
+        photo = ImageTk.PhotoImage(rot_img)
+        self._photo_cache[cache_key] = photo
+        return photo
+
+    def _sync_card_at(self, idx: int):
+        """Kart widget'larını yok etmeden yalnızca değişen veriyi yerinde günceller."""
+        if idx >= len(self._card_widgets) or idx >= len(self.pages_data):
+            return
+        p_info = self.pages_data[idx]
+        card_ref = self._card_widgets[idx]
+        is_sel = p_info.get("selected", False)
+        border_c = COLORS["peach_accent"] if is_sel else COLORS["border"]
+        bd_width = 2 if is_sel else 1
+
+        card_ref["card_frame"].configure(highlightbackground=border_c, highlightcolor=border_c, highlightthickness=bd_width)
+        card_ref["chk_btn"].configure(text="☑" if is_sel else "☐", fg=COLORS["peach_accent"] if is_sel else COLORS["text_muted"])
+        card_ref["lbl_no"].configure(text=f"S. {idx + 1}")
+        card_ref["lbl_rot"].configure(text=f"{p_info['rotation']}°" if p_info["rotation"] != 0 else "")
+
+        photo = self._get_photo_image(p_info["orig_idx"], p_info["rotation"])
+        card_ref["img_label"].configure(image=photo)
+        card_ref["img_label"].image = photo
+
+    def _toggle_page_select(self, idx: int):
+        self.pages_data[idx]["selected"] = not self.pages_data[idx]["selected"]
+        self._sync_card_at(idx)
+        self._update_selection_counter()
+
+    def _update_selection_counter(self):
+        sel_count = sum(1 for p in self.pages_data if p.get("selected", False))
+        total = len(self.pages_data)
+        self.btn_select_all.configure(text="Seçimi Kaldır" if total > 0 and sel_count == total else "Tümünü Seç")
+        self.selection_counter_label.configure(text=f"({sel_count} sayfa seçildi)" if sel_count > 0 else "")
+
+    def toggle_select_all(self):
+        if not self.pages_data:
+            return
+        target_state = not all(p.get("selected", False) for p in self.pages_data)
+        for idx, p in enumerate(self.pages_data):
+            p["selected"] = target_state
+            self._sync_card_at(idx)
+        self._update_selection_counter()
+
+    def batch_rotate_selected(self):
+        selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
+        if not selected_indices:
+            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek döndürmek istediğiniz sayfaları seçin.")
+            return
+        for idx in selected_indices:
+            self.rotate_page(idx)
+        self.set_status(f"✓ Seçilen {len(selected_indices)} sayfa 90° döndürüldü.")
+
+    def batch_delete_selected(self):
+        selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
+        if not selected_indices:
+            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek silmek istediğiniz sayfaları seçin.")
+            return
+        if len(selected_indices) >= len(self.pages_data):
+            messagebox.showwarning("Uyarı", "Tüm sayfaları silemezsiniz. En az bir sayfa kalmalıdır.")
+            return
+        if not messagebox.askyesno("Toplu Silme Onayı", f"Seçilen {len(selected_indices)} adet sayfa silinsin mi?"):
+            return
+        for idx in reversed(selected_indices):
+            del self.pages_data[idx]
+        self._prune_unused_caches()
+        self._render_grid_cards()
+        self._update_selection_counter()
+        self.set_status(f"✓ {len(selected_indices)} sayfa başarıyla silindi.")
+
+    def _build_single_card(self, current_idx: int, p_info: dict, cols: int):
+        r = current_idx // cols
+        c = current_idx % cols
+        is_sel = p_info.get("selected", False)
+        border_c = COLORS["peach_accent"] if is_sel else COLORS["border"]
+        bd_width = 2 if is_sel else 1
+
+        card = tk.Frame(
+            self.grid_inner_frame,
+            bg=COLORS["bg_card"],
+            bd=0,
+            relief="flat",
+            highlightbackground=border_c,
+            highlightcolor=border_c,
+            highlightthickness=bd_width,
+        )
+        card.grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
+
+        top_bar = tk.Frame(card, bg=COLORS["bg_card"], height=28)
+        top_bar.pack(fill="x", padx=6, pady=(4, 2))
+
+        btn_chk = tk.Button(
+            top_bar,
+            text="☑" if is_sel else "☐",
+            font=(FONT_FAMILY, 12, "bold"),
+            bg=COLORS["bg_card"],
+            activebackground=COLORS["bg_card"],
+            fg=COLORS["peach_accent"] if is_sel else COLORS["text_muted"],
+            bd=0,
+            padx=2,
+            pady=0,
+            cursor="hand2",
+            command=lambda i=current_idx: self._toggle_page_select(i),
+        )
+        btn_chk.pack(side="left")
+        ModernTooltip(btn_chk, "Bu sayfayı toplu işlem için seç / kaldır")
+
+        btn_rot = tk.Button(
+            top_bar,
+            text="🔄",
+            font=(FONT_FAMILY, 9),
+            bg=COLORS["sand_bg"],
+            activebackground=COLORS["sand_hover"],
+            bd=0,
+            padx=4,
+            pady=1,
+            cursor="hand2",
+            command=lambda i=current_idx: self.rotate_page(i),
+        )
+        btn_rot.pack(side="left", padx=(3, 0))
+        ModernTooltip(btn_rot, "90° Sağa Döndür")
+
+        lbl_no = tk.Label(
+            top_bar,
+            text=f"S. {current_idx + 1}",
+            font=(FONT_FAMILY, 10, "bold"),
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_main"],
+        )
+        lbl_no.pack(side="left", expand=True)
+
+        btn_del = tk.Button(
+            top_bar,
+            text="✕",
+            font=(FONT_FAMILY, 10, "bold"),
+            bg=COLORS["rose_bg"],
+            activebackground=COLORS["rose_hover"],
+            fg=COLORS["rose_text"],
+            bd=0,
+            padx=4,
+            pady=0,
+            cursor="hand2",
+            command=lambda i=current_idx: self.delete_single_page(i),
+        )
+        btn_del.pack(side="right")
+        ModernTooltip(btn_del, "Bu Sayfayı Sil")
+
+        photo = self._get_photo_image(p_info["orig_idx"], p_info["rotation"])
+        img_label = tk.Label(card, image=photo, bg=COLORS["bg_card"], cursor="hand2")
+        img_label.image = photo
+        img_label.pack(expand=True, padx=6, pady=4)
+
+        img_label.bind("<Button-1>", lambda _e, idx=current_idx: self._toggle_page_select(idx))
+        img_label.bind("<Enter>", lambda _e, idx=current_idx: self._on_card_hover_enter(idx))
+        img_label.bind("<Leave>", lambda _e: self._on_card_hover_leave())
+
+        nav_bar = tk.Frame(card, bg=COLORS["bg_card"])
+        nav_bar.pack(fill="x", padx=6, pady=(0, 6))
+
+        btn_left = tk.Button(
+            nav_bar,
+            text="◀",
+            font=(FONT_FAMILY, 9),
+            bg=COLORS["sand_bg"],
+            activebackground=COLORS["sand_hover"],
+            bd=0,
+            padx=8,
+            pady=1,
+            cursor="hand2",
+            command=lambda i=current_idx: self.move_page_left(i),
+        )
+        btn_left.pack(side="left")
+        ModernTooltip(btn_left, "Sola / Başa Kaydır")
+
+        rot_str = f"{p_info['rotation']}°" if p_info["rotation"] != 0 else ""
+        lbl_rot = tk.Label(
+            nav_bar,
+            text=rot_str,
+            font=(FONT_FAMILY, 9),
+            bg=COLORS["bg_card"],
+            fg=COLORS["text_muted"],
+        )
+        lbl_rot.pack(side="left", expand=True)
+
+        btn_right = tk.Button(
+            nav_bar,
+            text="▶",
+            font=(FONT_FAMILY, 9),
+            bg=COLORS["sand_bg"],
+            activebackground=COLORS["sand_hover"],
+            bd=0,
+            padx=8,
+            pady=1,
+            cursor="hand2",
+            command=lambda i=current_idx: self.move_page_right(i),
+        )
+        btn_right.pack(side="right")
+        ModernTooltip(btn_right, "Sağa / Sona Kaydır")
+
+        self._card_widgets.append({
+            "card_frame": card,
+            "chk_btn": btn_chk,
+            "img_label": img_label,
+            "lbl_no": lbl_no,
+            "lbl_rot": lbl_rot,
+        })
+
+    def _render_grid_cards(self, on_complete=None):
+        self._cancel_card_batch()
+        for w in self.grid_inner_frame.winfo_children():
+            w.destroy()
+        self._card_widgets.clear()
+        if not self.pages_data:
+            self._show_grid_empty_state("Hiç sayfa kalmadı.")
+            if on_complete is not None:
+                on_complete()
+            return
+
+        cols = self._last_cols
+        for c in range(max(cols, self._rendered_cols)):
+            self.grid_inner_frame.grid_columnconfigure(c, weight=1 if c < cols else 0)
+        self._rendered_cols = cols
+
+        total = len(self.pages_data)
+        batch_size = 28
+
+        def _render_slice(start_idx: int):
+            self._card_batch_job = None
+            if not self.window.winfo_exists():
+                return
+            end_idx = min(total, start_idx + batch_size)
+            for current_idx in range(start_idx, end_idx):
+                if current_idx < len(self.pages_data):
+                    self._build_single_card(current_idx, self.pages_data[current_idx], cols)
+            self._on_inner_frame_configure()
+            if end_idx < len(self.pages_data):
+                self._card_batch_job = self.window.after(8, lambda nxt=end_idx: _render_slice(nxt))
+            elif on_complete is not None:
+                on_complete()
+
+        _render_slice(0)
+
+    def rotate_page(self, idx: int):
+        self._cancel_hover_timer()
+        self.pages_data[idx]["rotation"] = (self.pages_data[idx]["rotation"] + 90) % 360
+        self._sync_card_at(idx)
+
+    def delete_single_page(self, idx: int):
+        self._cancel_hover_timer()
+        self._close_preview_popup()
+        if len(self.pages_data) <= 1:
+            messagebox.showwarning("Uyarı", "Son sayfayı silemezsiniz. En az bir sayfa kalmalıdır.")
+            return
+        del self.pages_data[idx]
+        self._prune_unused_caches()
+        self._render_grid_cards()
+        self._update_selection_counter()
+
+    def move_page_left(self, idx: int):
+        if idx <= 0:
+            return
+        self.pages_data[idx - 1], self.pages_data[idx] = self.pages_data[idx], self.pages_data[idx - 1]
+        self._sync_card_at(idx - 1)
+        self._sync_card_at(idx)
+
+    def move_page_right(self, idx: int):
+        if idx >= len(self.pages_data) - 1:
+            return
+        self.pages_data[idx + 1], self.pages_data[idx] = self.pages_data[idx], self.pages_data[idx + 1]
+        self._sync_card_at(idx)
+        self._sync_card_at(idx + 1)
+
+    def reverse_pages_order(self):
+        if not self.pages_data:
+            return
+        self.pages_data.reverse()
+        if len(self._card_widgets) == len(self.pages_data):
+            for idx in range(len(self.pages_data)):
+                self._sync_card_at(idx)
+        else:
+            self._render_grid_cards()
+        self.set_status("Sayfa sırası baştan sona tersine çevrildi.")
+
+    def _on_card_hover_enter(self, idx: int):
+        self._cancel_hover_timer()
+        self.hover_timer = self.window.after(2000, lambda: self._show_big_preview(idx))
+
+    def _on_card_hover_leave(self):
+        self._cancel_hover_timer()
+        self._close_preview_popup()
+
+    def _cancel_hover_timer(self):
+        if self.hover_timer is not None:
+            try:
+                self.window.after_cancel(self.hover_timer)
+            except Exception:
+                pass
+            self.hover_timer = None
+
+    def _show_big_preview(self, idx: int):
+        if idx >= len(self.pages_data) or not self.window.winfo_exists():
+            return
+        p_info = self.pages_data[idx]
+        self._close_preview_popup()
+
+        self.preview_popup = tk.Toplevel(self.window)
+        self.preview_popup.title(f"Büyük Önizleme — Sayfa {idx + 1}")
+        self.preview_popup.attributes("-topmost", True)
+        self.preview_popup.configure(bg=COLORS["bg_card"])
+
+        app_x = self.window.winfo_rootx()
+        app_y = self.window.winfo_rooty()
+        app_w = self.window.winfo_width()
+        pop_w, pop_h = 480, 640
+        pop_x = max(10, app_x + app_w - pop_w - 40)
+        pop_y = app_y + 60
+        self.preview_popup.geometry(f"{pop_w}x{pop_h}+{pop_x}+{pop_y}")
+
+        try:
+            with pymupdf.open(self.grid_file_path) as doc:
+                pix = doc[p_info["orig_idx"]].get_pixmap(dpi=120)
+                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            if p_info["rotation"] != 0:
+                img = img.rotate(-p_info["rotation"], expand=True)
+            img.thumbnail((450, 600))
+            photo = ImageTk.PhotoImage(img)
+
+            lbl = tk.Label(self.preview_popup, image=photo, bg=COLORS["bg_card"])
+            lbl.image = photo
+            lbl.pack(expand=True, padx=10, pady=10)
+        except Exception:
+            pass
+
+    def _close_preview_popup(self):
+        if self.preview_popup is not None:
+            try:
+                self.preview_popup.destroy()
+            except Exception:
+                pass
+            self.preview_popup = None
+
+    def detect_and_delete_blank_pages(self):
+        if self._is_busy_op or self.is_loading_grid:
+            return
+        if not self.grid_file_path or not self.pages_data:
+            messagebox.showwarning("Uyarı", "Lütfen önce bir PDF dosyası seçin.")
+            return
+        self._is_busy_op = True
+        self.btn_auto_blank.configure(state="disabled")
+        self.set_status("Boş sayfalar arka planda taranıyor...")
+        src_path = self.grid_file_path
+        snapshot_pages = [dict(p) for p in self.pages_data]
+        gen = self._grid_load_gen
+        self.window.dispatcher.begin_work()
+
+        def worker():
+            try:
+                blanks = detect_blank_pages(src_path, snapshot_pages)
+                self.window.dispatcher.post(self._on_blank_scan_done, gen, blanks, None)
+            except Exception as exc:
+                self.window.dispatcher.post(self._on_blank_scan_done, gen, [], str(exc))
+            finally:
+                self.window.dispatcher.post(self.window.dispatcher.end_work)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_blank_scan_done(self, gen: int, blank_current_indices: list[int], err: str | None):
+        self._is_busy_op = False
+        if not self.window.winfo_exists() or gen != self._grid_load_gen:
+            return
+        self.btn_auto_blank.configure(state="normal")
+        if err:
+            self.set_status("Boş sayfa taraması başarısız oldu.")
+            messagebox.showerror("Hata", f"Boş sayfalar taranırken hata oluştu:\n{err}")
+            return
+
+        if not blank_current_indices:
+            self.set_status("Hiç boş sayfa bulunamadı.")
+            messagebox.showinfo("Sonuç", "Belgede tamamen boş veya beyaza yakın bir sayfa bulunamadı.")
+            return
+
+        if len(blank_current_indices) >= len(self.pages_data):
+            self.set_status("Tüm sayfalar boş göründüğü için işlem durduruldu.")
+            messagebox.showwarning("Uyarı", "Belgedeki tüm sayfalar boş görünüyor. En az bir sayfa kalmalıdır.")
+            return
+
+        pages_str = ", ".join(str(i + 1) for i in blank_current_indices)
+        confirm = messagebox.askyesno(
+            "Boş Sayfalar Bulundu",
+            f"Toplam {len(blank_current_indices)} adet boş sayfa tespit edildi:\nSayfa No: {pages_str}\n\nBu sayfalar silinsin mi?",
+        )
+        if confirm:
+            for i in reversed(blank_current_indices):
+                if 0 <= i < len(self.pages_data):
+                    del self.pages_data[i]
+            self._prune_unused_caches()
+            self._render_grid_cards()
+            self._update_selection_counter()
+            messagebox.showinfo("Tamamlandı", f"{len(blank_current_indices)} adet boş sayfa temizlendi.")
+        else:
+            self.set_status("Boş sayfa silme işlemi iptal edildi.")
+
+    def save_arranged_pdf(self):
+        if self._is_busy_op or self.is_loading_grid:
+            return
+        if not self.grid_file_path or not self.pages_data:
+            messagebox.showwarning("Uyarı", "Kaydedilecek sayfa bulunamadı.")
+            return
+        base_name = os.path.splitext(os.path.basename(self.grid_file_path))[0]
+        out_path = filedialog.asksaveasfilename(
+            title="Düzenlenmiş PDF'i Kaydet",
+            defaultextension=".pdf",
+            initialfile=f"{base_name}_duzenlenmis.pdf",
+            filetypes=[("PDF Dosyaları", "*.pdf")],
+        )
+        if not out_path:
+            return
+        if is_same_path(out_path, self.grid_file_path):
+            messagebox.showerror("Hata", "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.")
+            return
+
+        src_path = self.grid_file_path
+        snapshot_pages = [dict(p) for p in self.pages_data]
+        self._is_busy_op = True
+        self.save_grid_btn.configure(state="disabled")
+        self.set_status("Yeni PDF oluşturuluyor, lütfen bekleyin...")
+        self.window.dispatcher.begin_work()
+
+        def worker():
+            try:
+                save_arranged_pdf(src_path, out_path, snapshot_pages)
+                self.window.dispatcher.post(self._on_save_arranged_done, True, out_path, snapshot_pages, "")
+            except Exception as exc:
+                self.window.dispatcher.post(self._on_save_arranged_done, False, out_path, snapshot_pages, str(exc))
+            finally:
+                self.window.dispatcher.post(self.window.dispatcher.end_work)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_save_arranged_done(self, ok: bool, out_path: str, saved_snapshot: list[dict], err_msg: str):
+        self._is_busy_op = False
+        if not self.window.winfo_exists():
+            return
+        self.save_grid_btn.configure(state="normal")
+        if ok:
+            self.initial_pages_state = [dict(p) for p in saved_snapshot]
+            self.set_status(f"✓ Başarıyla kaydedildi: {os.path.basename(out_path)}")
+            messagebox.showinfo("Başarılı", f"Düzenlenmiş PDF başarıyla kaydedildi!\n\nDosya:\n{out_path}")
+        else:
+            self.set_status("Kaydetme sırasında hata oluştu.")
+            messagebox.showerror("Hata", f"PDF kaydedilirken hata oluştu:\n{err_msg}")
