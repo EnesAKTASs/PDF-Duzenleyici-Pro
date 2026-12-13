@@ -2887,6 +2887,14 @@ class SumatraPDFReaderApp(ctk.CTk):
         )
         self.status_label.pack(side="left", padx=4)
 
+        self.lbl_credit = ctk.CTkLabel(
+            left_info,
+            text="Design by EA and Antigravity",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10, slant="italic"),
+            text_color="#B4A899",
+        )
+        self.lbl_credit.pack(side="right", padx=(8, 10))
+
         # Sayfa gezinme ve 90° döndürme kontrolleri (sağ alt görünüm ve boyut çubuğunun hemen yanında)
         btn_prev = ctk.CTkButton(
             right_ctrl,

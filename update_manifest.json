@@ -1,11 +1,11 @@
 {
-  "version": "2.2.1",
+  "version": "2.2.2",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-13 12:06 UTC",
-  "notes": "v2.2.1: Üst şerit kayma/kırpılma sorunu giderildi, yazı tipleri ve ikonlar büyütüldü, 'Dosya' açılır menüsü (Aç / Kaydet / Farklı Kaydet) ve uzaktan GitHub güncellemesi eklendi.",
+  "published_at": "2026-12-13 12:15 UTC",
+  "notes": "v2.2.2: Alt durum çubuğuna 'Design by EA and Antigravity' imzası eklendi.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "9be315ddfb478a04b80aa2eff1840afc74834c25397bf7e6d3a1a5c64b42321a",
-  "patch_size": 252549,
+  "patch_sha256": "22b4d643dec4a8755289ea466b7f4c6f2ac63c1f9b47abec458235f4dae28ff0",
+  "patch_size": 252619,
   "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
   "installer_sha256": "2b08016088c2024353b97cfaaad8986e6959bbea57fd333e99afc0f11d1fe829",
   "installer_size": 77144064
