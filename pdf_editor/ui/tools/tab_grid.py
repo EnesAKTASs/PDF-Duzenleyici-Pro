@@ -320,12 +320,10 @@ class GridArrangeTab:
         lbl.pack(pady=100)
         self._on_inner_frame_configure()
 
-    def select_grid_file(self):
-        if self.is_loading_grid:
-            return
-        path = filedialog.askopenfilename(title="Düzenlenecek PDF Dosyasını Seçin", filetypes=[("PDF Dosyaları", "*.pdf")])
-        if not path:
-            return
+    def load_pdf_from_path(self, path: str) -> bool:
+        """Verilen PDF dosya yolunu doğrular ve sayfa düzenleme ızgarasında asenkron olarak açar."""
+        if not path or not os.path.isfile(path) or self.is_loading_grid:
+            return False
         try:
             with open_pdf_checked(path) as doc:
                 count = doc.page_count
@@ -338,10 +336,20 @@ class GridArrangeTab:
             self.grid_file_label.configure(text=f"{filename}  —  (Toplam {count} sayfa)", text_color=COLORS["text_main"])
             self._update_selection_counter()
             self._start_async_grid_load()
+            return True
         except EncryptedPDFError:
-            messagebox.showwarning("Şifreli Dosya", "Bu PDF şifre korumalı olduğu için açılamadı.")
+            messagebox.showwarning("Şifreli Dosya", "Bu PDF şifre korumalı olduğu için açılamadı.", parent=self.window)
+            return False
         except Exception as e:
-            messagebox.showerror("Hata", f"PDF açılamadı:\n{e}")
+            messagebox.showerror("Hata", f"PDF açılamadı:\n{e}", parent=self.window)
+            return False
+
+    def select_grid_file(self):
+        if self.is_loading_grid:
+            return
+        path = filedialog.askopenfilename(title="Düzenlenecek PDF Dosyasını Seçin", filetypes=[("PDF Dosyaları", "*.pdf")], parent=self.window)
+        if path:
+            self.load_pdf_from_path(path)
 
     def _start_async_grid_load(self):
         self.set_status("Sayfalar taranıyor, lütfen bekleyin...")

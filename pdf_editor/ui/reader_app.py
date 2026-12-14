@@ -33,6 +33,7 @@ from pdf_editor.config.theme import (
     SHAPE_THICKNESS_PRESETS,
     SHAPE_TOOL_SPECS,
     STICKY_THEMES,
+    TAB_GRID_TITLE,
     get_resource_path,
 )
 from pdf_editor.core.annotations import (
@@ -61,6 +62,7 @@ from pdf_editor.core.annotations import (
 from pdf_editor.core.ocr_engine import (
     apply_ocr_results_to_pdf_doc,
     get_cached_ocr_languages_fast,
+    has_meaningful_page_text,
     ocr_pdf_source_pages,
     prewarm_ocr_daemon,
     shutdown_ocr_daemon,
@@ -95,7 +97,7 @@ from pdf_editor.services.translator import (
     is_short_word_query,
     trigger_cancel_event,
 )
-from pdf_editor.ui.icons import create_modern_icons
+from pdf_editor.ui.icons import apply_crisp_window_icon, create_modern_icons
 from pdf_editor.ui.popups import (
     FindBarWidget,
     FreeTextEditorPopup,
@@ -351,11 +353,7 @@ class SumatraPDFReaderApp(ctk.CTk):
         try:
             ico_p = get_resource_path(os.path.join("pdf_editor", "assets", "app_logo.ico"))
             png_p = get_resource_path(os.path.join("pdf_editor", "assets", "app_logo.png"))
-            if os.path.isfile(ico_p):
-                self.iconbitmap(ico_p)
-            if os.path.isfile(png_p):
-                self._app_icon_img = ImageTk.PhotoImage(file=png_p)
-                self.iconphoto(True, self._app_icon_img)
+            apply_crisp_window_icon(self, ico_p, png_p, default_children=True)
         except Exception:
             pass
 
@@ -6839,7 +6837,7 @@ class SumatraPDFReaderApp(ctk.CTk):
             sample_missing = False
             for p_i in range(probe_limit):
                 pg = self.doc[p_i]
-                empty_p = not pg.get_text("text").strip()
+                empty_p = not has_meaningful_page_text(pg)
                 del pg
                 if empty_p:
                     sample_missing = True
@@ -6914,7 +6912,7 @@ class SumatraPDFReaderApp(ctk.CTk):
                     page_indices=target_pages,
                     only_missing_text=only_missing,
                     lang_tag=lang_hint,
-                    dpi=150,
+                    dpi=220,
                     progress_cb=_throttled_prog,
                     cancel_event=cancel_ev,
                 )
@@ -7447,14 +7445,40 @@ class SumatraPDFReaderApp(ctk.CTk):
             else:
                 self.canvas.yview_scroll(-steps, "units")
 
-    def open_pdf_tools_window(self):
+    def open_pdf_tools_window(self, auto_ask: bool = True):
         from pdf_editor.ui.tools.window import PDFToolsWindow
 
-        if self.tools_window is None or not self.tools_window.winfo_exists():
+        created_new = self.tools_window is None or not self.tools_window.winfo_exists()
+        if created_new:
             self.tools_window = PDFToolsWindow(self)
-        else:
-            self.tools_window.lift()
-            self.tools_window.focus()
+        win = self.tools_window
+        win.bring_to_front()
+
+        active_path = (
+            self.doc_path
+            if (self.doc is not None and self.doc_path and os.path.isfile(self.doc_path))
+            else None
+        )
+        grid_tab = getattr(win, "grid_tab", None)
+        if active_path and grid_tab is not None and not grid_tab.is_loading_grid:
+            cur_grid_path = grid_tab.grid_file_path
+            if not cur_grid_path:
+                grid_tab.load_pdf_from_path(active_path)
+                win.tabview.set(TAB_GRID_TITLE)
+                win.active_tab_name = TAB_GRID_TITLE
+                win.bring_to_front()
+            elif not is_same_path(cur_grid_path, active_path) and auto_ask:
+                ok = messagebox.askyesno(
+                    "Aktif PDF'i Yükle",
+                    f"Okuyucuda açık olan '{os.path.basename(active_path)}' belgesi "
+                    "'Görsel Sayfa Düzenle' sekmesinde açılsın mı?",
+                    parent=win,
+                )
+                if ok and win.winfo_exists():
+                    grid_tab.load_pdf_from_path(active_path)
+                    win.tabview.set(TAB_GRID_TITLE)
+                    win.active_tab_name = TAB_GRID_TITLE
+                win.bring_to_front()
 
     # ======================== 13. UZAKTAN GÜNCELLEME MERKEZİ ========================
     def _open_remote_updater_window(self):

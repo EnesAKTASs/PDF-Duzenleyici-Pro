@@ -3,12 +3,14 @@
 import atexit
 import json
 import os
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 from typing import Callable
 import pymupdf
+from PIL import Image, ImageOps
 
 from pdf_editor.core.annotations import _pick_unicode_fontfile, mutate_page
 
@@ -401,7 +403,7 @@ class _WinRtOcrDaemon:
 
             payload = json.dumps(
                 {"cmd": "ocr", "lang": lang_tag or "tr", "files": [os.path.abspath(p) for p in normalized_paths]},
-                ensure_ascii=False,
+                ensure_ascii=True,
             )
             proc.stdin.write(payload + "\n")
             proc.stdin.flush()
@@ -499,15 +501,187 @@ def get_available_ocr_languages(force_refresh: bool = False) -> list[str]:
     return list(langs)
 
 
+_OCR_VOWELS = set("aeiouöüıİâîûAEIOUÖÜIÂÎÛàáäèéêëìíïòóôùúû")
+_OCR_WEIRD_SYMBOLS = set("•»«¡¿¬§~^`|")
+_OCR_STOPWORDS = frozenset({
+    "ve", "bir", "bu", "da", "de", "ile", "için", "olarak", "olan", "veya",
+    "gibi", "kadar", "daha", "çok", "var", "yok", "ama", "ancak", "ise", "hem",
+    "her", "tüm", "sayfa", "madde", "tarih", "tutar", "tl", "kdv", "no", "ki",
+    "en", "ya", "ben", "sen", "biz", "siz", "onlar", "olan", "oldu", "olarak",
+    "the", "and", "for", "with", "from", "that", "this", "was", "were", "are",
+    "have", "has", "not", "but", "you", "can", "all", "page", "date", "total",
+    "der", "die", "das", "und", "ist", "von", "mit", "für", "auf", "den",
+})
+_OCR_COMMON_BAD_CLUSTERS = ("ıı", "ğğ", "şş", "çç")
+
+
+def _ocr_quality_metrics(res: dict) -> tuple[float, int, bool]:
+    """
+    Tanınan OCR metninin anlamlı/düzgün okuma olasılığını hesaplar.
+    Döndürür: (kalite_skoru, temiz_kelime_sayısı, yön_denemesi_gerekli_mi)
+    """
+    text = (res.get("text") or "").strip()
+    if not text:
+        return 0.0, 0, True
+
+    tokens = text.split()
+    clean_words = 0
+    common_hits = 0
+    weird_tokens = 0
+    bad_cluster_hits = 0
+    garbage_tokens = 0
+
+    for raw_tok in tokens:
+        tok_low = raw_tok.lower()
+        if any(cl in tok_low for cl in _OCR_COMMON_BAD_CLUSTERS):
+            bad_cluster_hits += 1
+        if any(ch in _OCR_WEIRD_SYMBOLS for ch in raw_tok):
+            weird_tokens += 1
+            continue
+
+        core = raw_tok.strip(".,:;!?()[]{}\"'/-+*#%&=_")
+        if not core:
+            continue
+        if any(ch in "!|~" for ch in core[1:-1]):
+            weird_tokens += 1
+            continue
+
+        if core.isalpha():
+            if len(core) >= 2 and any(ch in _OCR_VOWELS for ch in core):
+                clean_words += 1
+                if core.lower() in _OCR_STOPWORDS:
+                    common_hits += 1
+            elif len(core) >= 3:
+                garbage_tokens += 1
+        elif any(ch.isalpha() for ch in core) and any(ch.isdigit() for ch in core):
+            # Karışık kısa rakam+harf çöpü ("l0", "010") veya gerçek kod ("ABC-908")
+            if len(core) <= 3:
+                garbage_tokens += 1
+            else:
+                clean_words += 1
+
+    total_n = max(1, len(tokens))
+    clean_ratio = clean_words / total_n
+    score = (
+        clean_words * 1.5
+        + common_hits * 4.5
+        - weird_tokens * 4.5
+        - bad_cluster_hits * 5.0
+        - garbage_tokens * 1.4
+    )
+    needs_retry = (
+        clean_words < 4
+        or (bad_cluster_hits + weird_tokens) >= 2
+        or (common_hits == 0 and total_n >= 4 and clean_ratio < 0.55)
+    )
+    return score, clean_words, needs_retry
+
+
+def _remap_word_box_from_upright(
+    x: float, y: float, w: float, h: float,
+    upright_w: int, upright_h: int, pil_angle: int,
+) -> tuple[float, float, float, float]:
+    """
+    im.rotate(pil_angle, expand=True) (PIL saat-yönü-tersi) ile düzleştirilmiş görseldeki
+    kelime kutusunu orijinal taranmış görsel koordinatlarına geri eşler.
+    """
+    if pil_angle == 180:
+        return round(upright_w - (x + w), 2), round(upright_h - (y + h), 2), round(w, 2), round(h, 2)
+    if pil_angle == 90:
+        # rot_im = orig.rotate(90 CCW): orig(x, y) -> rot(y, orig_w - x)
+        # tersi: (rx, ry) -> orig_x = orig_w - ry, orig_y = rx  (orig_w = upright_h, orig_h = upright_w)
+        orig_w = float(upright_h)
+        nx = orig_w - (y + h)
+        ny = x
+        return round(nx, 2), round(ny, 2), round(h, 2), round(w, 2)
+    if pil_angle == 270:
+        # rot_im = orig.rotate(270 CCW = 90 CW): orig(x, y) -> rot(orig_h - y, x)
+        # tersi: (rx, ry) -> orig_x = ry, orig_y = orig_h - rx  (orig_h = upright_w)
+        orig_h = float(upright_w)
+        nx = y
+        ny = orig_h - (x + w)
+        return round(nx, 2), round(ny, 2), round(h, 2), round(w, 2)
+    return x, y, w, h
+
+
+def _remap_ocr_result_to_original(res: dict, pil_angle: int) -> dict:
+    """Döndürülmüş görselden alınan OCR sonucunu orijinal görsel boyutuna eşleyip meta ekler."""
+    if pil_angle == 0:
+        return res
+    uw = int(res.get("width") or 0)
+    uh = int(res.get("height") or 0)
+    orig_w, orig_h = (uh, uw) if pil_angle in (90, 270) else (uw, uh)
+    upright_lines = res.get("lines") or []
+    mapped_lines: list[dict] = []
+    for ln in upright_lines:
+        new_words = []
+        for wd in ln.get("words") or ():
+            mx, my, mw, mh = _remap_word_box_from_upright(
+                float(wd.get("x", 0.0)),
+                float(wd.get("y", 0.0)),
+                float(wd.get("w", 0.0)),
+                float(wd.get("h", 0.0)),
+                uw,
+                uh,
+                pil_angle,
+            )
+            new_words.append({"text": wd.get("text", ""), "x": mx, "y": my, "w": mw, "h": mh})
+        mapped_lines.append({"text": ln.get("text", ""), "words": new_words})
+    return {
+        "text": res.get("text", ""),
+        "width": orig_w,
+        "height": orig_h,
+        "lines": mapped_lines,
+        "pil_angle": pil_angle,
+        "upright_width": uw,
+        "upright_height": uh,
+        "upright_lines": upright_lines,
+    }
+
+
+def _run_daemon_batch_with_fallback(
+    normalized_paths: list[str],
+    lang_tag: str,
+    progress_cb: Callable[[float, str], None] | None,
+    cancel_event: threading.Event | None,
+) -> list[dict]:
+    res = _SHARED_DAEMON.run_batch(
+        normalized_paths,
+        lang_tag=lang_tag,
+        progress_cb=progress_cb,
+        cancel_event=cancel_event,
+        blocking_acquire=False,
+    )
+    if res is not None:
+        return res
+
+    # Paylaşılan sunucu meşgulse eşzamanlı ikinci bir geçici sunucu aç (bekleme/çakışma olmaz)
+    temp_daemon = _WinRtOcrDaemon()
+    try:
+        out = temp_daemon.run_batch(
+            normalized_paths,
+            lang_tag=lang_tag,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+            blocking_acquire=True,
+        )
+        assert out is not None
+        return out
+    finally:
+        temp_daemon.shutdown()
+
+
 def ocr_image_files(
     image_paths: list[str],
     lang_tag: str = "tr",
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    auto_rotate: bool = True,
 ) -> list[dict]:
     """
     Verilen görsel dosyalarını sıcak bekleyen kalıcı WinRT OCR sunucusu ve eşzamanlı görev
-    hattı üzerinden hızla tarar, satır/kelime koordinatlarıyla döndürür.
+    hattı üzerinden hızla tarar, gerektiğinde ters/yan taranmış sayfaları (90°/180°/270°)
+    otomatik düzeltip satır/kelime koordinatlarıyla döndürür.
     """
     if sys.platform != "win32":
         raise RuntimeError("Windows yerleşik OCR yalnızca Windows 10/11 üzerinde desteklenir.")
@@ -521,39 +695,108 @@ def ocr_image_files(
                 raise RuntimeError("OCR işlemi kullanıcı tarafından iptal edildi.")
             ext = os.path.splitext(src)[1].lower()
             if ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
-                normalized_paths.append(src)
-            else:
-                from PIL import Image, ImageOps
+                need_norm = False
+                if ext in (".jpg", ".jpeg", ".tif", ".tiff"):
+                    try:
+                        with Image.open(src) as probe_im:
+                            exif_orient = probe_im.getexif().get(274, 1)
+                            if exif_orient and exif_orient != 1:
+                                need_norm = True
+                    except Exception:
+                        need_norm = False
+                if not need_norm:
+                    normalized_paths.append(src)
+                    continue
 
-                conv_png = os.path.join(tmp, f"norm_{idx}.png")
-                with Image.open(src) as im:
-                    ImageOps.exif_transpose(im).save(conv_png, format="PNG")
-                normalized_paths.append(conv_png)
+            conv_png = os.path.join(tmp, f"norm_{idx}.png")
+            with Image.open(src) as im:
+                ImageOps.exif_transpose(im).save(conv_png, format="PNG", compress_level=1)
+            normalized_paths.append(conv_png)
 
-        res = _SHARED_DAEMON.run_batch(
+        results = _run_daemon_batch_with_fallback(
             normalized_paths,
             lang_tag=lang_tag,
-            progress_cb=progress_cb,
+            progress_cb=(
+                (lambda fr, msg: progress_cb(fr * 0.92, msg))
+                if (progress_cb is not None and auto_rotate)
+                else progress_cb
+            ),
             cancel_event=cancel_event,
-            blocking_acquire=False,
         )
-        if res is not None:
-            return res
 
-        # Paylaşılan sunucu meşgulse eşzamanlı ikinci bir geçici sunucu aç (bekleme/çakışma olmaz)
-        temp_daemon = _WinRtOcrDaemon()
-        try:
-            out = temp_daemon.run_batch(
-                normalized_paths,
-                lang_tag=lang_tag,
-                progress_cb=progress_cb,
-                cancel_event=cancel_event,
-                blocking_acquire=True,
-            )
-            assert out is not None
-            return out
-        finally:
-            temp_daemon.shutdown()
+        if auto_rotate and results:
+            suspect_entries: list[tuple[int, str, float, int, tuple[int, ...]]] = []
+            for idx, r in enumerate(results):
+                sc, clean_cnt, retry = _ocr_quality_metrics(r)
+                if retry:
+                    angles = (90, 270, 180) if clean_cnt < 4 else (180, 90, 270)
+                    suspect_entries.append((idx, normalized_paths[idx], sc, clean_cnt, angles))
+
+            if suspect_entries:
+                rot_paths: list[str] = []
+                rot_meta: list[tuple[int, int]] = []
+                # İlk aşamada 180° (ters) veya az kelimeli sayfalarda 90°/270°/180° adayları oluştur
+                for idx, src_p, _sc, clean_cnt, angles in suspect_entries:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RuntimeError("OCR işlemi kullanıcı tarafından iptal edildi.")
+                    try:
+                        with Image.open(src_p) as orig_im:
+                            # clean_cnt >= 4 ise yalnızca 180° ters çevirmeyi dene; boş/yan ise 90/270/180
+                            cand_angles = (180,) if clean_cnt >= 4 else angles
+                            for ang in cand_angles:
+                                rot_p = os.path.join(tmp, f"rot_{idx}_{ang}.png")
+                                orig_im.rotate(ang, expand=True).save(rot_p, format="PNG", compress_level=1)
+                                rot_paths.append(rot_p)
+                                rot_meta.append((idx, ang))
+                    except Exception:
+                        continue
+
+                if rot_paths:
+                    rot_res = _run_daemon_batch_with_fallback(
+                        rot_paths,
+                        lang_tag=lang_tag,
+                        progress_cb=None,
+                        cancel_event=cancel_event,
+                    )
+                    best_by_idx: dict[int, tuple[float, int, int, dict]] = {}
+                    for idx, _src_p, sc, clean_cnt, _angles in suspect_entries:
+                        best_by_idx[idx] = (sc, clean_cnt, 0, results[idx])
+                    for (idx, ang), rr in zip(rot_meta, rot_res):
+                        rsc, rclean, _ = _ocr_quality_metrics(rr)
+                        cur_sc, cur_clean, _, _ = best_by_idx[idx]
+                        if rsc > cur_sc + 2.0 and rclean >= max(2, cur_clean):
+                            best_by_idx[idx] = (rsc, rclean, ang, rr)
+
+                    for idx, (_bsc, _bclean, best_ang, best_rr) in best_by_idx.items():
+                        if best_ang != 0:
+                            results[idx] = _remap_ocr_result_to_original(best_rr, best_ang)
+
+                if progress_cb is not None:
+                    progress_cb(1.0, f"OCR taraması tamamlandı ({len(results)} sayfa).")
+
+        return results
+
+
+def _sanitize_ocr_token(txt: str) -> str:
+    """Kontrol karakterlerini temizleyerek güvenli OCR kelime metni döndürür."""
+    cleaned = "".join(ch for ch in str(txt or "") if ch >= " " and ch != "\ufffd")
+    return cleaned.strip()
+
+
+def has_meaningful_page_text(page: pymupdf.Page, min_alnum: int = 25) -> bool:
+    """
+    Sayfada gerçek seçilebilir gövde metni olup olmadığını kontrol eder.
+    Yalnızca sayfa numarası, kısa damga veya başlık ('Sayfa 3') içeren taranmış sayfaları
+    yanlışlıkla 'metin var' diye atlamamak için alfasayısal karakter eşiğini kullanır.
+    """
+    txt = page.get_text("text") or ""
+    alnum_count = 0
+    for ch in txt:
+        if ch.isalnum():
+            alnum_count += 1
+            if alnum_count >= min_alnum:
+                return True
+    return False
 
 
 def _get_cached_ocr_font() -> pymupdf.Font:
@@ -570,12 +813,24 @@ def _get_cached_ocr_font() -> pymupdf.Font:
 
 def inject_ocr_text_layer(page: pymupdf.Page, ocr_data: dict) -> int:
     """
-    OCR kelime koordinatlarını TextWriter ile TEK SEFERDE (~22x daha hızlı) sayfanın piksel
-    görüntüsünü hiç değiştirmeden görünmez (render_mode=3) metin katmanı olarak gömer.
+    OCR kelime koordinatlarını TextWriter ile TEK SEFERDE sayfanın piksel görüntüsünü hiç
+    değiştirmeden görünmez (render_mode=3) metin katmanı olarak gömer.
+
+    - Aynı satırdaki kelimeleri ortak satır taban çizgisine (baseline) hizalayıp boşluklarla birleştirir;
+      böylece sürükleyerek seçim ve çoklu kelime araması tek satır bütünlüğünde çalışır.
+    - Yan/ters taranmış sayfalarda (pil_angle != 0) metin katmanını görsel mürekkep açısına hizalar.
     """
-    pw = float(ocr_data.get("width") or 0)
-    ph = float(ocr_data.get("height") or 0)
-    lines = ocr_data.get("lines") or ()
+    pil_angle = int(ocr_data.get("pil_angle") or 0)
+    if pil_angle in (90, 180, 270) and ocr_data.get("upright_lines"):
+        pw = float(ocr_data.get("upright_width") or 0)
+        ph = float(ocr_data.get("upright_height") or 0)
+        lines = ocr_data.get("upright_lines") or ()
+    else:
+        pil_angle = 0
+        pw = float(ocr_data.get("width") or 0)
+        ph = float(ocr_data.get("height") or 0)
+        lines = ocr_data.get("lines") or ()
+
     if pw <= 0 or ph <= 0 or not lines:
         return 0
 
@@ -584,32 +839,116 @@ def inject_ocr_text_layer(page: pymupdf.Page, ocr_data: dict) -> int:
     rh = max(1.0, float(rect.height))
     rx0 = float(rect.x0)
     ry0 = float(rect.y0)
-    scale_x = rw / pw
-    scale_y = rh / ph
+
+    if pil_angle in (90, 270):
+        # 90° / 270° döndürülmüş dikey görsel uzayının ölçek faktörleri sayfa eksenleriyle yer değiştirir
+        scale_x = rh / pw
+        scale_y = rw / ph
+        cx = rx0 + rw * 0.5
+        cy = ry0 + rh * 0.5
+        origin_x = cx - (pw * 0.5) * scale_x
+        origin_y = cy - (ph * 0.5) * scale_y
+        max_y = origin_y + ph * scale_y - 1.0
+    elif pil_angle == 180:
+        scale_x = rw / pw
+        scale_y = rh / ph
+        cx = rx0 + rw * 0.5
+        cy = ry0 + rh * 0.5
+        origin_x = rx0
+        origin_y = ry0
+        max_y = ry0 + rh - 1.0
+    else:
+        scale_x = rw / pw
+        scale_y = rh / ph
+        cx = cy = 0.0
+        origin_x = rx0
+        origin_y = ry0
+        max_y = ry0 + rh - 1.0
 
     font_obj = _get_cached_ocr_font()
     tw_writer = pymupdf.TextWriter(rect)
 
     word_count = 0
     for ln in lines:
-        for wd in ln.get("words") or ():
-            txt = str(wd.get("text") or "").strip()
+        raw_words = ln.get("words") or ()
+        line_entries: list[tuple[str, float, float, float, float]] = []
+        base_candidates: list[float] = []
+        fs_candidates: list[float] = []
+
+        for wd in raw_words:
+            txt = _sanitize_ocr_token(wd.get("text") or "")
             if not txt:
                 continue
-            x_pt = rx0 + max(1.0, float(wd["x"]) * scale_x)
-            y_pt = ry0 + max(1.0, float(wd["y"]) * scale_y)
+            x_pt = origin_x + float(wd["x"]) * scale_x
+            if pil_angle == 0:
+                x_pt = max(rx0 + 0.5, x_pt)
+            y_pt = origin_y + float(wd["y"]) * scale_y
             w_pt = max(2.0, float(wd["w"]) * scale_x)
             h_pt = max(4.0, float(wd["h"]) * scale_y)
-            fs = max(4.5, min(72.0, h_pt * 0.90))
-            tw_len = font_obj.text_length(txt, fontsize=fs)
-            if tw_len > w_pt * 1.04:
-                fs = max(3.5, fs * (w_pt / tw_len))
-            base_y = min(ry0 + rh - 1.0, y_pt + h_pt * 0.84)
-            tw_writer.append((x_pt, base_y), txt, font=font_obj, fontsize=fs)
-            word_count += 1
+            cand_fs = max(4.5, min(72.0, h_pt * 0.90))
+            base_candidates.append(min(max_y, y_pt + h_pt * 0.84))
+            fs_candidates.append(cand_fs)
+            line_entries.append((txt, x_pt, y_pt, w_pt, cand_fs))
+
+        if not line_entries:
+            continue
+
+        # Satırdaki tüm kelimeler ortak taban çizgisine oturur; bitişik kelimeler tek segmentte
+        # birleştirilerek MuPDF rawdict satır bütünlüğü (sürükleyip seçme + kopyalama) korunur.
+        shared_base_y = statistics.median(base_candidates)
+        median_fs = statistics.median(fs_candidates)
+
+        segments: list[list[tuple[str, float, float, float, float]]] = []
+        cur_seg: list[tuple[str, float, float, float, float]] = []
+        for entry in line_entries:
+            if not cur_seg:
+                cur_seg.append(entry)
+                continue
+            prev_x1 = cur_seg[-1][1] + cur_seg[-1][3]
+            gap = entry[1] - prev_x1
+            # Tablo boşluklarında ayrı sütun segmenti başlat; normal kelime aralığında tek satırda tut
+            if gap > max(median_fs * 1.6, 12.0):
+                segments.append(cur_seg)
+                cur_seg = [entry]
+            else:
+                cur_seg.append(entry)
+        if cur_seg:
+            segments.append(cur_seg)
+
+        for seg_idx, seg in enumerate(segments):
+            seg_text = " ".join(w[0] for w in seg)
+            if seg_idx < len(segments) - 1:
+                seg_text += " "
+            seg_x0 = seg[0][1]
+            seg_x1 = max(w[1] + w[3] for w in seg)
+            seg_w = max(2.0, seg_x1 - seg_x0)
+            seg_fs = statistics.median(w[4] for w in seg)
+            if abs(seg_fs - median_fs) <= median_fs * 0.25:
+                seg_fs = median_fs
+            try:
+                core_str = seg_text.rstrip()
+                tw_len = font_obj.text_length(core_str, fontsize=seg_fs)
+            except Exception:
+                continue
+            if tw_len > 0:
+                fit_ratio = seg_w / tw_len
+                if fit_ratio < 0.96 or fit_ratio > 1.06:
+                    seg_fs = max(3.5, min(72.0, seg_fs * max(0.76, min(1.16, fit_ratio))))
+            try:
+                tw_writer.append((seg_x0, shared_base_y), seg_text, font=font_obj, fontsize=seg_fs)
+                word_count += len(seg)
+            except Exception:
+                continue
 
     if word_count > 0:
-        tw_writer.write_text(page, render_mode=3)
+        if pil_angle in (90, 180, 270):
+            tw_writer.write_text(
+                page,
+                render_mode=3,
+                morph=(pymupdf.Point(cx, cy), pymupdf.Matrix(-pil_angle)),
+            )
+        else:
+            tw_writer.write_text(page, render_mode=3)
     return word_count
 
 
@@ -633,21 +972,21 @@ def apply_ocr_results_to_pdf_doc(
     return updated_pages, total_words
 
 
-def _compute_optimal_ocr_dpi(page_rect: pymupdf.Rect, base_dpi: int = 150) -> int:
-    """Sayfa boyutuna göre kaliteyi düşürmeden gereksiz megapiksel patlamasını önleyen akıllı DPI seçer."""
+def _compute_optimal_ocr_dpi(page_rect: pymupdf.Rect, base_dpi: int = 220) -> int:
+    """Sayfa boyutuna göre tanıma keskinliğini koruyup megapiksel patlamasını önleyen DPI seçer."""
     w_pt = max(1.0, float(page_rect.width))
     h_pt = max(1.0, float(page_rect.height))
     long_pt = max(w_pt, h_pt)
     short_pt = min(w_pt, h_pt)
 
-    dpi = max(96, int(base_dpi))
+    dpi = max(110, int(base_dpi))
     # Küçük kırpılmış fiş/kart sayfalarında küçük puntolar net okunsun diye DPI yükselt
-    if short_pt < 360.0 and dpi < 200:
-        dpi = min(210, int(round(1200.0 * 72.0 / short_pt)))
-    # Çok büyük poster/A0 sayfalarda WinRT 4096px sınırını ve RAM şişmesini aşmamak için tavan uygula
+    if short_pt < 360.0 and dpi < 260:
+        dpi = min(280, max(dpi, int(round(1350.0 * 72.0 / short_pt))))
+    # Çok büyük poster/A0 sayfalarda WinRT 4096px sınırını aşmamak için güvenli tavan uygula
     max_px = (long_pt / 72.0) * dpi
-    if max_px > 2450.0:
-        dpi = max(96, int(2450.0 * 72.0 / long_pt))
+    if max_px > 2900.0:
+        dpi = max(110, int(2900.0 * 72.0 / long_pt))
     return dpi
 
 
@@ -655,7 +994,7 @@ def _render_pdf_pages_for_ocr(
     doc: pymupdf.Document,
     page_indices: list[int],
     tmp_dir: str,
-    dpi: int = 150,
+    dpi: int = 220,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[str]:
@@ -666,10 +1005,15 @@ def _render_pdf_pages_for_ocr(
             raise RuntimeError("OCR işlemi kullanıcı tarafından iptal edildi.")
         pg = doc[p_idx]
         eff_dpi = _compute_optimal_ocr_dpi(pg.rect, dpi)
-        pix = pg.get_pixmap(dpi=eff_dpi, alpha=False, annots=False)
+        pix = pg.get_pixmap(dpi=eff_dpi, colorspace=pymupdf.csGRAY, alpha=False, annots=False)
         out_p = os.path.join(tmp_dir, f"ocr_page_{p_idx:05d}.png")
-        pix.save(out_p)
-        del pix, pg
+        im = Image.frombytes("L", [pix.width, pix.height], pix.samples)
+        lo, hi = im.getextrema()
+        # Soluk fotokopi / gri arka plan taramalarında kontrastı nazikçe netleştir
+        if (hi - lo) > 12 and (hi - lo < 205 or lo > 35 or hi < 220):
+            im = ImageOps.autocontrast(im, cutoff=1)
+        im.save(out_p, format="PNG", compress_level=1)
+        del im, pix, pg
         out_paths.append(out_p)
         if progress_cb is not None and (i == 0 or (i + 1) % 3 == 0 or i + 1 == total):
             progress_cb(((i + 1) / total) * 0.22, f"Sayfa görüntüsü hazırlanıyor: {i + 1} / {total}...")
@@ -682,7 +1026,7 @@ def ocr_pdf_source_pages(
     page_indices: list[int] | None = None,
     only_missing_text: bool = False,
     lang_tag: str | None = None,
-    dpi: int = 150,
+    dpi: int = 220,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[tuple[int, dict]]:
@@ -708,7 +1052,7 @@ def ocr_pdf_source_pages(
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("OCR işlemi kullanıcı tarafından iptal edildi.")
                 pg = doc[p_i]
-                if not pg.get_text("text").strip():
+                if not has_meaningful_page_text(pg):
                     missing.append(p_i)
                 del pg
             valid_indices = missing if missing else list(range(doc.page_count))
@@ -759,7 +1103,7 @@ def ocr_pdf_bytes_pages(
     pdf_bytes: bytes,
     page_indices: list[int],
     lang_tag: str = "tr",
-    dpi: int = 150,
+    dpi: int = 220,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[tuple[int, dict]]:
@@ -779,7 +1123,7 @@ def run_ocr_file_conversion(
     target_path: str,
     output_kind: str = "searchable_pdf",
     lang_tag: str = "tr",
-    dpi: int = 150,
+    dpi: int = 220,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> str:

@@ -14,6 +14,7 @@ from pdf_editor.config.theme import (
     TAB_WATERMARK_TITLE,
     get_resource_path,
 )
+from pdf_editor.ui.icons import apply_crisp_window_icon
 from pdf_editor.ui.tools.tab_compress import CompressTab
 from pdf_editor.ui.tools.tab_convert import ConvertTab
 from pdf_editor.ui.tools.tab_grid import GridArrangeTab
@@ -32,10 +33,15 @@ class PDFToolsWindow(ctk.CTkToplevel):
         self.geometry("1020x820")
         self.minsize(860, 700)
         self.configure(fg_color=COLORS["bg_main"])
+        if master is not None:
+            try:
+                self.transient(master)
+            except Exception:
+                pass
         try:
             ico_p = get_resource_path(os.path.join("pdf_editor", "assets", "app_logo.ico"))
-            if os.path.isfile(ico_p):
-                self.after(250, lambda p=ico_p: self.iconbitmap(p) if self.winfo_exists() else None)
+            png_p = get_resource_path(os.path.join("pdf_editor", "assets", "app_logo.png"))
+            apply_crisp_window_icon(self, ico_p, png_p, default_children=False)
         except Exception:
             pass
         self.dispatcher = UiDispatcher(self)
@@ -80,6 +86,27 @@ class PDFToolsWindow(ctk.CTkToplevel):
         self.watermark_tab = WatermarkTab(self.tab_watermark, self.set_status, window=self)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bring_to_front()
+        # CustomTkinter ~200ms başlangıç kancası pencereyi arkaya atmasın diye açılışta bir kez daha öne al
+        self.after(270, self._reassert_initial_front)
+
+    def _reassert_initial_front(self):
+        if self.winfo_exists() and self.state() == "normal":
+            self.bring_to_front()
+
+    def bring_to_front(self):
+        """Araçlar penceresini küçültülmüşse açar, mutlaka en öne getirir ve odaklar."""
+        try:
+            if not self.winfo_exists():
+                return
+            if self.state() == "iconic":
+                self.deiconify()
+            self.lift()
+            self.attributes("-topmost", True)
+            self.focus_force()
+            self.after(60, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        except Exception:
+            pass
 
     def set_status(self, message: str):
         if self.winfo_exists():

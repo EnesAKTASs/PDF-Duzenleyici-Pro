@@ -1,7 +1,9 @@
 """Programatik vektörel/raster modern araç çubuğu ikon üreticisi."""
 
+import os
+import sys
 import customtkinter as ctk
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageTk
 
 
 _RESIZED_ICON_PIL_CACHE: dict[str, tuple[Image.Image, int]] | None = None
@@ -472,3 +474,86 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
         if getattr(v, "_light_image", None) is not None
     }
     return icons
+
+
+_CRISP_LOGO_PIL_SIZES: dict[int, Image.Image] = {}
+_HICON_CACHE: dict[tuple[str, int], int] = {}
+
+
+def apply_crisp_window_icon(
+    window,
+    ico_path: str | None,
+    png_path: str | None,
+    *,
+    default_children: bool = False,
+):
+    """
+    Windows görev çubuğu ve başlık çubuğu için GDI bulanıklığı olmadan çok çözünürlüklü
+    (16–256 px) net uygulama ikonu atar ve CustomTkinter varsayılan ikon üzerine yazmasını önler.
+    """
+
+    def _set_win32_hicons():
+        if sys.platform != "win32" or not ico_path or not os.path.isfile(ico_path):
+            return
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+            if not hwnd:
+                return
+            sm_cx = max(32, int(user32.GetSystemMetrics(11) or 32))     # SM_CXICON
+            sm_cxsm = max(16, int(user32.GetSystemMetrics(49) or 16))  # SM_CXSMICON
+            big_sz = max(48, sm_cx)
+            for msg_param, px_sz in ((0, sm_cxsm), (1, big_sz)):
+                key = (os.path.abspath(ico_path), px_sz)
+                hicon = _HICON_CACHE.get(key)
+                if not hicon:
+                    hicon = user32.LoadImageW(None, ico_path, 1, px_sz, px_sz, 0x0010)
+                    if hicon:
+                        _HICON_CACHE[key] = hicon
+                if hicon:
+                    user32.SendMessageW(hwnd, 0x0080, msg_param, hicon)
+        except Exception:
+            pass
+
+    def _apply_now():
+        try:
+            if not window.winfo_exists():
+                return
+        except Exception:
+            return
+
+        if ico_path and os.path.isfile(ico_path):
+            try:
+                if default_children:
+                    window.iconbitmap(default=ico_path)
+                else:
+                    window.iconbitmap(ico_path)
+            except Exception:
+                pass
+
+        if png_path and os.path.isfile(png_path):
+            try:
+                if not _CRISP_LOGO_PIL_SIZES:
+                    with Image.open(png_path) as base:
+                        rgba = base.convert("RGBA")
+                        for sz in (256, 128, 48, 40, 32, 24, 20, 16):
+                            _CRISP_LOGO_PIL_SIZES[sz] = rgba.resize((sz, sz), Image.Resampling.LANCZOS)
+                photos = [
+                    ImageTk.PhotoImage(_CRISP_LOGO_PIL_SIZES[sz], master=window)
+                    for sz in (256, 128, 48, 40, 32, 24, 20, 16)
+                ]
+                window._crisp_icon_refs = photos
+                window.iconphoto(default_children, *photos)
+            except Exception:
+                pass
+
+        _set_win32_hicons()
+
+    _apply_now()
+    # CustomTkinter __init__ 200 ms sonra varsayılan ikonu tekrar atayabildiği için ardından yenile
+    try:
+        window.after(240, _apply_now)
+    except Exception:
+        pass

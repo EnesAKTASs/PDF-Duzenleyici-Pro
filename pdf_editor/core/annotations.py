@@ -15,18 +15,22 @@ _logger = logging.getLogger(__name__)
 
 
 def _pick_unicode_fontfile(bold: bool = False, italic: bool = False) -> str | None:
-    """Türkçe karakterleri ve standart boşluğu koruyan Windows/sistem Unicode TTF yolunu seçer."""
+    """Türkçe karakterleri, parantezleri ve standart boşluğu PyMuPDF rawdict ile uyumlu biçimde koruyan Unicode TTF yolunu seçer.
+
+    Not: segoeui*.ttf, PyMuPDF TextWriter/rawdict içinde parantez '(' / ')' içeren metinlerde
+    ValueError/SystemError hatasına yol açabildiği için kasıtlı olarak tercih edilmez.
+    """
     win_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
     candidates = []
     if bold and italic:
-        candidates = ["segoeuiz.ttf", "calibriz.ttf"]
+        candidates = ["arialbi.ttf", "calibriz.ttf", "verdanaz.ttf", "timesbi.ttf"]
     elif bold:
-        candidates = ["segoeuib.ttf", "calibrib.ttf"]
+        candidates = ["arialbd.ttf", "calibrib.ttf", "tahomabd.ttf", "verdanab.ttf", "timesbd.ttf"]
     elif italic:
-        candidates = ["segoeuii.ttf", "calibrii.ttf"]
+        candidates = ["ariali.ttf", "calibrii.ttf", "verdanai.ttf", "timesi.ttf"]
     else:
-        candidates = ["segoeui.ttf", "calibri.ttf"]
-    candidates.extend(["segoeui.ttf", "arial.ttf"])
+        candidates = ["arial.ttf", "calibri.ttf", "tahoma.ttf", "verdana.ttf", "times.ttf"]
+    candidates.extend(["arial.ttf", "calibri.ttf", "tahoma.ttf", "verdana.ttf"])
     for fn in candidates:
         fp = os.path.join(win_fonts, fn)
         if os.path.isfile(fp):
