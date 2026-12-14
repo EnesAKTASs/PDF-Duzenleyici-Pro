@@ -144,5 +144,15 @@ def parse_cli_pdf_arg(argv: list[str] | None = None) -> str | None:
 
 
 if __name__ == "__main__":
-    app = SumatraPDFReaderApp(initial_pdf=parse_cli_pdf_arg())
+    cli_pdf = parse_cli_pdf_arg()
+    allow_multi = os.environ.get("PDFPRO_ALLOW_MULTI_INSTANCE", "").strip() == "1"
+    if not allow_multi:
+        try:
+            from pdf_editor.core.single_instance import try_notify_existing_instance
+
+            if try_notify_existing_instance(cli_pdf):
+                sys.exit(0)
+        except Exception:
+            pass
+    app = SumatraPDFReaderApp(initial_pdf=cli_pdf, enable_single_instance=not allow_multi)
     app.mainloop()

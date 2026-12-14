@@ -15,6 +15,7 @@ from pdf_editor.services.pdf_operations import (
     render_page_thumbnail_pil,
     save_arranged_pdf,
 )
+from pdf_editor.ui.popups import prompt_pdf_password
 from pdf_editor.ui.widgets import ModernTooltip
 
 
@@ -27,6 +28,7 @@ class GridArrangeTab:
         self.set_status = set_status
 
         self.grid_file_path: str | None = None
+        self._grid_password: str | None = None
         self.pages_data: list[dict] = []
         self.initial_pages_state: list[dict] = []
         self.hover_timer: str | None = None
@@ -320,14 +322,31 @@ class GridArrangeTab:
         lbl.pack(pady=100)
         self._on_inner_frame_configure()
 
-    def load_pdf_from_path(self, path: str) -> bool:
+    def load_pdf_from_path(self, path: str, password: str | None = None) -> bool:
         """Verilen PDF dosya yolunu doğrular ve sayfa düzenleme ızgarasında asenkron olarak açar."""
         if not path or not os.path.isfile(path) or self.is_loading_grid:
             return False
+        resolved_pw = password
         try:
-            with open_pdf_checked(path) as doc:
+            doc = pymupdf.open(path)
+            try:
+                if doc.needs_pass:
+                    if resolved_pw is not None and doc.authenticate(resolved_pw):
+                        pass
+                    else:
+                        pw = prompt_pdf_password(
+                            self.window,
+                            os.path.basename(path),
+                            validator=lambda cand: bool(doc.authenticate(cand)),
+                        )
+                        if not pw:
+                            return False
+                        resolved_pw = pw
                 count = doc.page_count
+            finally:
+                doc.close()
             self.grid_file_path = path
+            self._grid_password = resolved_pw
             self.pages_data = [{"orig_idx": i, "rotation": 0, "selected": False} for i in range(count)]
             self.initial_pages_state = [dict(p) for p in self.pages_data]
             self._thumb_cache.clear()
@@ -357,6 +376,7 @@ class GridArrangeTab:
         self._grid_load_gen += 1
         gen = self._grid_load_gen
         src_path = self.grid_file_path
+        src_pw = self._grid_password
         page_count = len(self.pages_data)
 
         self._show_grid_empty_state("Sayfalar yükleniyor...")
@@ -366,6 +386,8 @@ class GridArrangeTab:
             try:
                 loaded_thumbs: dict[int, Image.Image] = {}
                 with pymupdf.open(src_path) as doc:
+                    if doc.needs_pass and src_pw:
+                        doc.authenticate(src_pw)
                     for i in range(page_count):
                         if gen != self._grid_load_gen:
                             return
@@ -831,6 +853,7 @@ class GridArrangeTab:
             return
 
         src_path = self.grid_file_path
+        src_pw = self._grid_password
         snapshot_pages = [dict(p) for p in self.pages_data]
         self._is_busy_op = True
         self.save_grid_btn.configure(state="disabled")
@@ -839,7 +862,7 @@ class GridArrangeTab:
 
         def worker():
             try:
-                save_arranged_pdf(src_path, out_path, snapshot_pages)
+                save_arranged_pdf(src_path, out_path, snapshot_pages, password=src_pw)
                 self.window.dispatcher.post(self._on_save_arranged_done, True, out_path, snapshot_pages, "")
             except Exception as exc:
                 self.window.dispatcher.post(self._on_save_arranged_done, False, out_path, snapshot_pages, str(exc))

@@ -1029,6 +1029,7 @@ def ocr_pdf_source_pages(
     dpi: int = 220,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    password: str | None = None,
 ) -> list[tuple[int, dict]]:
     """
     PDF kaynağını (doğrudan disk yolundan sıfır kopyayla veya bellek baytlarından) arka plan
@@ -1044,6 +1045,9 @@ def ocr_pdf_source_pages(
 
     doc_ctx = pymupdf.open(pdf_path) if pdf_path else pymupdf.open("pdf", pdf_bytes)
     with doc_ctx as doc:
+        if doc.needs_pass:
+            if not password or not doc.authenticate(password):
+                raise RuntimeError("Şifreli PDF doğrulanamadığı için OCR çalıştırılamadı.")
         if page_indices is not None:
             valid_indices = [idx for idx in page_indices if 0 <= idx < doc.page_count]
         elif only_missing_text:

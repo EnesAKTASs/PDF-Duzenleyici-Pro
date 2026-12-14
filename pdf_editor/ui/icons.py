@@ -468,6 +468,21 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.ellipse([42, 6, 58, 22], fill="#16A34A", outline="#FFFFFF", width=2)
     icons["update_badge"] = to_ctk(im, 18)
 
+    # Yinele / Redo (Sağa kavisli ok — Mavi-Slate)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.arc([14, 18, 52, 54], start=185, end=340, fill="#2563EB", width=6)
+    d.polygon([(52, 26), (36, 14), (39, 34)], fill="#2563EB")
+    set_icon("redo", im, 18, with_large=True)
+
+    # Son Açılan Dosyalar / Recent (Saat ikonu — Amber-Slate)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 54, 54], fill="#FEF3C7", outline="#D97706", width=4)
+    d.line([32, 20, 32, 34], fill="#92400E", width=4)
+    d.line([32, 34, 43, 39], fill="#92400E", width=4)
+    icons["recent"] = to_ctk(im, 18)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

@@ -14,21 +14,31 @@ from pdf_editor.core.pdf_helpers import open_pdf_checked
 
 
 def render_page_thumbnail_pil(page: pymupdf.Page, dpi: int = 50, max_size: tuple[int, int] = (160, 160)) -> Image.Image:
-    """Tek bir PDF sayfasından PIL küçük resmi oluşturur."""
-    pix = page.get_pixmap(dpi=dpi)
+    """Tek bir PDF sayfasından doğrudan hedef boyuta ölçekli hızlı PIL küçük resmi oluşturur."""
+    rect = page.rect
+    rw = max(1.0, float(rect.width))
+    rh = max(1.0, float(rect.height))
+    max_w = max(16.0, float(max_size[0]))
+    max_h = max(16.0, float(max_size[1]))
+    # Büyük sayfalarda yüksek DPI + PIL.thumbnail yerine doğrudan hedef matrisle render et (~3x hızlı)
+    target_scale = min(max_w / rw, max_h / rh)
+    dpi_scale = max(12.0, float(dpi)) / 72.0
+    eff_scale = max(0.05, min(target_scale, dpi_scale))
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(eff_scale, eff_scale), alpha=False)
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-    img.thumbnail(max_size)
+    if img.width > max_size[0] or img.height > max_size[1]:
+        img.thumbnail(max_size, Image.Resampling.LANCZOS)
     return img
 
 
-def detect_blank_pages(pdf_path: str, pages_data: list[dict]) -> list[int]:
+def detect_blank_pages(pdf_path: str, pages_data: list[dict], password: str | None = None) -> list[int]:
     """
     Sayfa listesi içindeki boş/beyaza yakın sayfaların güncel indekslerini döndürür.
     """
     blank_indices: list[int] = []
     white_bytes = bytes(range(248, 256))
 
-    with open_pdf_checked(pdf_path) as doc:
+    with open_pdf_checked(pdf_path, password=password) as doc:
         for curr_i, p_info in enumerate(pages_data):
             page = doc[p_info["orig_idx"]]
             if page.get_text().strip():
@@ -44,14 +54,15 @@ def detect_blank_pages(pdf_path: str, pages_data: list[dict]) -> list[int]:
     return blank_indices
 
 
-def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict]):
+def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict], password: str | None = None):
     """Yeniden sıralanmış ve döndürülmüş sayfaları yeni bir PDF dosyasına kaydeder."""
-    with open_pdf_checked(src_path) as doc:
+    with open_pdf_checked(src_path, password=password) as doc:
         doc.select([p["orig_idx"] for p in pages_data])
         for page, p_info in zip(doc, pages_data):
             if p_info["rotation"]:
                 page.set_rotation((page.rotation + p_info["rotation"]) % 360)
-        doc.save(out_path, garbage=4, deflate=True, use_objstms=True)
+        enc_kw = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if password else {}
+        doc.save(out_path, garbage=4, deflate=True, use_objstms=True, **enc_kw)
 
 
 def merge_pdfs(src_paths: list[str], out_path: str):

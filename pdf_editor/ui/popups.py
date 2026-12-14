@@ -1438,3 +1438,170 @@ class FindBarWidget(ctk.CTkFrame):
     def focus_search(self):
         self.entry.focus_set()
         self.entry.select_range(0, "end")
+
+
+class PasswordPromptDialog(ctk.CTkToplevel):
+    """Şifreli PDF dosyaları için maskeli, göster/gizle destekli ve tekrar denemeli şifre penceresi."""
+
+    def __init__(self, master, filename: str, validator=None):
+        super().__init__(master)
+        self.result: str | None = None
+        self._validator = validator
+        self._show_pw = False
+
+        self.title("Şifreli PDF Belgesi")
+        self.resizable(False, False)
+        self.configure(fg_color=COLORS["bg_main"])
+        if master is not None:
+            try:
+                self.transient(master)
+            except Exception:
+                pass
+
+        w, h = 420, 225
+        try:
+            mx = master.winfo_rootx() + (master.winfo_width() - w) // 2
+            my = master.winfo_rooty() + (master.winfo_height() - h) // 2
+            self.geometry(f"{w}x{h}+{max(40, mx)}+{max(40, my)}")
+        except Exception:
+            self.geometry(f"{w}x{h}")
+
+        card = ctk.CTkFrame(
+            self,
+            fg_color=COLORS["bg_surface"],
+            corner_radius=12,
+            border_width=1,
+            border_color=COLORS["border"],
+        )
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        short_name = filename if len(filename) <= 44 else filename[:41] + "..."
+        ctk.CTkLabel(
+            card,
+            text="🔒 Bu PDF şifre korumalıdır",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=14, weight="bold"),
+            text_color=COLORS["text_main"],
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(14, 2))
+
+        ctk.CTkLabel(
+            card,
+            text=f"'{short_name}' belgesini açmak için şifreyi girin:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["text_muted"],
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 10))
+
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(0, 6))
+
+        self.entry = ctk.CTkEntry(
+            row,
+            show="•",
+            placeholder_text="Belge şifresi...",
+            height=34,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
+            fg_color="#FFFFFF",
+            border_color=COLORS["border"],
+            text_color=COLORS["text_main"],
+        )
+        self.entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.btn_toggle = ctk.CTkButton(
+            row,
+            text="Göster",
+            width=66,
+            height=34,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            command=self._toggle_show,
+        )
+        self.btn_toggle.pack(side="right")
+
+        self.lbl_error = ctk.CTkLabel(
+            card,
+            text="",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["rose_text"],
+            anchor="w",
+        )
+        self.lbl_error.pack(fill="x", padx=16, pady=(0, 8))
+
+        btn_row = ctk.CTkFrame(card, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 12))
+
+        ctk.CTkButton(
+            btn_row,
+            text="İptal",
+            width=86,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            command=self._on_cancel,
+        ).pack(side="right", padx=(8, 0))
+
+        ctk.CTkButton(
+            btn_row,
+            text="Kilidi Aç",
+            width=106,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            fg_color=COLORS["peach_bg"],
+            hover_color=COLORS["peach_hover"],
+            border_width=1,
+            border_color=COLORS["peach_border"],
+            text_color=COLORS["peach_text"],
+            command=self._on_submit,
+        ).pack(side="right")
+
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        self.bind("<Return>", lambda _e: self._on_submit())
+        self.bind("<Escape>", lambda _e: self._on_cancel())
+        self.lift()
+        self.grab_set()
+        self.after(30, lambda: self.entry.focus_set() if self.winfo_exists() else None)
+
+    def _toggle_show(self):
+        self._show_pw = not self._show_pw
+        self.entry.configure(show="" if self._show_pw else "•")
+        self.btn_toggle.configure(text="Gizle" if self._show_pw else "Göster")
+
+    def _on_submit(self):
+        pw = self.entry.get()
+        if not pw:
+            self.lbl_error.configure(text="Lütfen şifreyi girin.")
+            return
+        if self._validator is not None:
+            try:
+                if not self._validator(pw):
+                    self.lbl_error.configure(text="Şifre hatalı. Lütfen tekrar deneyin.")
+                    self.entry.select_range(0, "end")
+                    self.entry.focus_set()
+                    return
+            except Exception:
+                self.lbl_error.configure(text="Şifre doğrulanamadı. Tekrar deneyin.")
+                return
+        self.result = pw
+        self.destroy()
+
+    def _on_cancel(self):
+        self.result = None
+        self.destroy()
+
+
+def prompt_pdf_password(master, filename: str, validator=None) -> str | None:
+    """Modal şifre penceresini açar ve doğrulanan şifreyi (iptalde None) döndürür."""
+    dlg = PasswordPromptDialog(master, filename=filename, validator=validator)
+    if master is not None:
+        master.wait_window(dlg)
+    else:
+        dlg.wait_window(dlg)
+    return dlg.result

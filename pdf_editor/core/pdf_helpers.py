@@ -17,20 +17,23 @@ class EncryptedPDFError(ValueError):
 
 
 @contextmanager
-def open_pdf_checked(path: str):
+def open_pdf_checked(path: str, password: str | None = None):
     """PDF dosyasını şifre kontrolü yaparak açar ve çıkışta güvenle kapatır."""
     doc = pymupdf.open(path)
     try:
         if doc.needs_pass:
-            raise EncryptedPDFError("ENCRYPTED")
+            if password is not None and doc.authenticate(password):
+                pass
+            else:
+                raise EncryptedPDFError("WRONG_PASSWORD" if password is not None else "ENCRYPTED")
         yield doc
     finally:
         doc.close()
 
 
-def get_pdf_page_count(path: str) -> int:
-    """Şifresiz PDF dosyasının sayfa sayısını döndürür."""
-    with open_pdf_checked(path) as doc:
+def get_pdf_page_count(path: str, password: str | None = None) -> int:
+    """PDF dosyasının sayfa sayısını döndürür."""
+    with open_pdf_checked(path, password=password) as doc:
         return doc.page_count
 
 

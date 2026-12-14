@@ -1,0 +1,162 @@
+"""Ana PDF Okuyucu ve Anotasyon Uygulaması (SumatraPDFReaderApp)."""
+
+from collections import OrderedDict
+import bisect
+import ctypes
+import ctypes.wintypes as wintypes
+import json
+import math
+import os
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import colorchooser, filedialog, messagebox, ttk
+from urllib.parse import urlparse
+import webbrowser
+import customtkinter as ctk
+from PIL import Image, ImageDraw, ImageTk
+import pymupdf
+
+from pdf_editor.config.theme import (
+    COLORS,
+    FONT_FAMILY,
+    PEN_COLORS,
+    PEN_DEFAULT_COLOR,
+    PEN_NIB_SPECS,
+    PEN_NIB_TYPES,
+    PEN_THICKNESS_PRESETS,
+    READING_THEMES,
+    RIBBON_TAB_SPECS,
+    SHAPE_DEFAULT_COLOR,
+    SHAPE_THICKNESS_PRESETS,
+    SHAPE_TOOL_SPECS,
+    STICKY_THEMES,
+    TAB_GRID_TITLE,
+    get_resource_path,
+)
+from pdf_editor.core.annotations import (
+    apply_modern_sticky_appearance,
+    collect_document_annotations,
+    collect_page_annotation_items,
+    create_ink_annot,
+    create_shape_annot,
+    create_sticky_annot,
+    create_sticky_annot_at_pdf_point,
+    create_text_markup_annot,
+    delete_annot_by_xref,
+    extract_page_annotations,
+    extract_page_links,
+    find_ink_at,
+    flush_sticky_cache_to_doc,
+    format_annotations_export,
+    inspect_inline_text_style,
+    move_annot_to_canvas_pos,
+    mutate_page,
+    offset_page_annotations,
+    offset_page_links,
+    replace_pdf_text_inline,
+    upsert_freetext_annot,
+)
+from pdf_editor.core.history import (
+    DocumentCommandHistory,
+    PageSnapshot,
+    capture_page_snapshot,
+)
+from pdf_editor.core.ocr_engine import (
+    apply_ocr_results_to_pdf_doc,
+    get_cached_ocr_languages_fast,
+    has_meaningful_page_text,
+    ocr_pdf_source_pages,
+    prewarm_ocr_daemon,
+    shutdown_ocr_daemon,
+)
+from pdf_editor.core.pdf_helpers import (
+    find_closest_sticky_theme,
+    is_same_path,
+)
+from pdf_editor.core.session_state import ReadingSessionManager
+from pdf_editor.core.single_instance import SingleInstanceServer
+from pdf_editor.core.text_selection import (
+    build_line_selection_rects,
+    compute_selection_spans,
+    extract_raw_page_text,
+    extract_selected_string,
+    find_nearest_char,
+    find_word_bounds,
+    offset_projected_text,
+    project_page_text,
+)
+from pdf_editor.core.toc_extractor import extract_document_toc
+from pdf_editor.services.pdf_operations import render_page_thumbnail_pil
+from pdf_editor.services.translator import (
+    DEFAULT_CONFIG_DIR,
+    TRANSLATION_DIRECTIONS,
+    TRANSLATOR_PROVIDERS,
+    HybridTranslatorService,
+    TranslationCache,
+    TranslationConfigManager,
+    TranslationError,
+    build_translation_prompts,
+    clean_pdf_selection_text,
+    extract_selection_context,
+    is_short_word_query,
+    trigger_cancel_event,
+)
+from pdf_editor.ui.icons import apply_crisp_window_icon, create_modern_icons
+from pdf_editor.ui.popups import (
+    FindBarWidget,
+    FreeTextEditorPopup,
+    InlineTextEditorPopup,
+    SelectionToolbarPopup,
+    StickyBubblePopup,
+    TranslationBubblePopup,
+    prompt_pdf_password,
+)
+from pdf_editor.config.version import APP_VERSION
+from pdf_editor.services.updater import (
+    RemoteUpdaterService,
+    UpdateCheckResult,
+    UpdateConfigManager,
+    launch_restart_or_installer,
+)
+from pdf_editor.ui.translation_dialog import TranslationSettingsDialog
+from pdf_editor.ui.update_dialog import RemoteUpdateDialog
+from pdf_editor.ui.widgets import ModernTooltip, UiDispatcher
+
+ctk.set_appearance_mode("Light")
+
+MAX_RENDER_CACHE_BYTES = 180 * 1024 * 1024
+PASSIVE_TAB_CACHE_BYTES = 24 * 1024 * 1024
+MAX_RAW_TEXT_CACHE_PAGES = 60
+MAX_PROJ_META_CACHE_PAGES = 36
+THUMB_BATCH_SIZE = 60
+
+
+def _build_reading_luts() -> dict[str, list[int]]:
+    """Sepya ve Koyu okuma modları için hızlı 256'lı RGB renk arama tablolarını (LUT) oluşturur."""
+    sepia_r = [int(28 + (v / 255.0) * (246 - 28)) for v in range(256)]
+    sepia_g = [int(22 + (v / 255.0) * (236 - 22)) for v in range(256)]
+    sepia_b = [int(16 + (v / 255.0) * (214 - 16)) for v in range(256)]
+
+    dark_r = [int(26 + ((255 - v) / 255.0) * (232 - 26)) for v in range(256)]
+    dark_g = [int(28 + ((255 - v) / 255.0) * (226 - 28)) for v in range(256)]
+    dark_b = [int(34 + ((255 - v) / 255.0) * (214 - 34)) for v in range(256)]
+    return {
+        "sepia": sepia_r + sepia_g + sepia_b,
+        "dark": dark_r + dark_g + dark_b,
+    }
+
+
+_READING_LUTS = _build_reading_luts()
+
+
+def apply_reading_theme_to_pil(img: Image.Image, theme_key: str) -> Image.Image:
+    """PIL RGB sayfa görüntüsüne göz koruyucu Sepya veya Koyu okuma filtresi uygular."""
+    lut = _READING_LUTS.get(theme_key)
+    if lut is None:
+        return img
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    return img.point(lut)

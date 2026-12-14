@@ -1,11 +1,11 @@
 {
-  "version": "2.3.0",
+  "version": "3.0.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-14 19:21 UTC",
-  "notes": "v2.3.0: OCR motoru bastan asagi iyilestirildi (parantez/UTF-8 rawdict cokme hatasi giderildi, 220 DPI kontrast iyilestirme, ters/yan taranmis sayfalar icin otomatik yon bulma ve tek satir metin secimi), Araclar penceresi artik otomatik en onde aciliyor ve acik PDF'i yukluyor, Windows gorev cubugu ikonu 4x LANCZOS coklu cozunurluk ile netlestirildi.",
+  "published_at": "2026-12-14 19:55 UTC",
+  "notes": "v3.0.0 Temel Altyapi & Akicilik: Birlesik Global Geri Al / Yinele (Ctrl+Z / Ctrl+Y tum not, metin, sekil, silgi, dondurme ve OCR islemleri icin), Dosya menusunde Son Acilan Dosyalar ve tum sekmeler icin kalinan sayfa/tema hatirlama, maskeli Sifreli PDF acma ve sifreyi koruyarak Ctrl+S kaydetme, Tek Ornek Calisma (Single-Instance) IPC altyapisi, hizlandirilmis kucuk resim uretimi ve 6 modullu yeni reader/ mimarisi.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "1cb8954ebc6b904d5b3df074a516dac7ca1f5b1b3ffec4e464545c85e0c19fe2",
-  "patch_size": 311676,
+  "patch_sha256": "a6a5639c1c957b1e5570eead2841b767672dd590df4459a60347f426e78e2934",
+  "patch_size": 329692,
   "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
   "installer_sha256": "b3a880c3ae7be915847b159818aa8d56812ca1b1624bec080126198430a5236c",
   "installer_size": 77238272

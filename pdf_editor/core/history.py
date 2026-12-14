@@ -1,0 +1,311 @@
+"""Birleşik belge Geri Al / Yinele (Global Command Undo / Redo) motoru.
+
+Sayfanın kendi PDF xref kimliğini değiştirmeden (`/Rotate`, `/Annots`, `/Contents`, `/Resources`
+ve ilgili anotasyon sözlükleri ile `/AP/N` akışlarını) yakalayıp geri yükler. Bu sayede:
+- Kalem, şekil/ok, vurgulama, silgi, yapışkan not, metin kutusu, sürükleyerek taşıma,
+  sayfa döndürme, satır içi metin düzenleme ve OCR katmanı tek yığında geri alınıp yinelenir.
+- Diğer sayfalardan bu sayfaya gelen iç bağlantılar (LINK_GOTO), TOC ve artımlı kayıt (saveIncr)
+  hiç bozulmaz.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import pymupdf
+
+
+@dataclass
+class PageSnapshot:
+    page_idx: int
+    pxref: int
+    page_obj: str
+    extra_objs: dict[int, str]
+    streams: dict[int, bytes]
+    annot_objs: dict[int, str]
+    annot_ap_streams: dict[int, tuple[str, bytes]]
+    sticky_entries: dict[int, dict]
+    freetext_entries: dict[int, dict]
+    rotation: int
+    approx_bytes: int = 0
+
+
+@dataclass
+class HistoryEntry:
+    label: str
+    before: list[PageSnapshot]
+    after: list[PageSnapshot]
+    clear_text: bool = False
+    layout_changed: bool = False
+    approx_bytes: int = 0
+
+
+@dataclass
+class HistoryApplyResult:
+    label: str
+    page_indices: list[int] = field(default_factory=list)
+    clear_text: bool = False
+    layout_changed: bool = False
+
+
+def _parse_xref_ref(val: str) -> int | None:
+    if not val:
+        return None
+    parts = val.strip().split()
+    if parts and parts[0].isdigit():
+        x = int(parts[0])
+        return x if x > 0 else None
+    return None
+
+
+def capture_page_snapshot(
+    doc: pymupdf.Document,
+    page_idx: int,
+    sticky_cache: dict[int, dict] | None = None,
+    freetext_meta: dict[int, dict] | None = None,
+    *,
+    include_contents: bool = True,
+) -> PageSnapshot:
+    """Hedef sayfanın tam PDF nesne/akış ve önbellek durumunu yakalar."""
+    pg = doc[page_idx]
+    pxref = pg.xref
+    rotation = int(pg.rotation)
+    page_obj = doc.xref_object(pxref)
+
+    extra_objs: dict[int, str] = {}
+    res_kind, res_val = doc.xref_get_key(pxref, "Resources")
+    if res_kind == "xref":
+        rx = _parse_xref_ref(res_val)
+        if rx is not None:
+            extra_objs[rx] = doc.xref_object(rx)
+            fk, fv = doc.xref_get_key(rx, "Font")
+            if fk == "xref":
+                fx = _parse_xref_ref(fv)
+                if fx is not None:
+                    extra_objs[fx] = doc.xref_object(fx)
+
+    streams: dict[int, bytes] = {}
+    if include_contents:
+        for cx in pg.get_contents() or ():
+            try:
+                streams[cx] = doc.xref_stream(cx)
+            except Exception:
+                pass
+
+    annot_objs: dict[int, str] = {}
+    annot_ap_streams: dict[int, tuple[str, bytes]] = {}
+    page_annot_xrefs: set[int] = set()
+    for a in pg.annots() or ():
+        ax = a.xref
+        page_annot_xrefs.add(ax)
+        try:
+            annot_objs[ax] = doc.xref_object(ax)
+            ap_kind, ap_val = doc.xref_get_key(ax, "AP/N")
+            if ap_kind == "xref":
+                ap_x = _parse_xref_ref(ap_val)
+                if ap_x is not None:
+                    annot_ap_streams[ap_x] = (doc.xref_object(ap_x), doc.xref_stream(ap_x))
+        except Exception:
+            pass
+    del pg
+
+    sticky_entries: dict[int, dict] = {}
+    if sticky_cache:
+        for xref, info in sticky_cache.items():
+            if info.get("page_idx") == page_idx or xref in page_annot_xrefs:
+                sticky_entries[xref] = dict(info)
+
+    freetext_entries: dict[int, dict] = {}
+    if freetext_meta:
+        for xref, info in freetext_meta.items():
+            if xref in page_annot_xrefs:
+                freetext_entries[xref] = dict(info)
+
+    approx = (
+        len(page_obj)
+        + sum(len(v) for v in extra_objs.values())
+        + sum(len(v) for v in streams.values())
+        + sum(len(v) for v in annot_objs.values())
+        + sum(len(v[0]) + len(v[1]) for v in annot_ap_streams.values())
+    )
+    return PageSnapshot(
+        page_idx=page_idx,
+        pxref=pxref,
+        page_obj=page_obj,
+        extra_objs=extra_objs,
+        streams=streams,
+        annot_objs=annot_objs,
+        annot_ap_streams=annot_ap_streams,
+        sticky_entries=sticky_entries,
+        freetext_entries=freetext_entries,
+        rotation=rotation,
+        approx_bytes=approx,
+    )
+
+
+def restore_page_snapshot(
+    doc: pymupdf.Document,
+    snap: PageSnapshot,
+    sticky_cache: dict[int, dict] | None = None,
+    freetext_meta: dict[int, dict] | None = None,
+) -> int:
+    """Yakalanmış sayfa anlık görüntüsünü xref kimliğini koruyarak belgeye geri yükler."""
+    for ox, obj_str in snap.extra_objs.items():
+        try:
+            doc.update_object(ox, obj_str)
+        except Exception:
+            pass
+
+    for ax, obj_str in snap.annot_objs.items():
+        try:
+            doc.update_object(ax, obj_str)
+        except Exception:
+            pass
+
+    for ap_x, (ap_obj, ap_bytes) in snap.annot_ap_streams.items():
+        try:
+            doc.update_object(ap_x, ap_obj)
+            doc.update_stream(ap_x, ap_bytes, compress=True)
+        except Exception:
+            pass
+
+    for cx, decoded in snap.streams.items():
+        try:
+            doc.update_stream(cx, decoded, compress=True)
+        except Exception:
+            pass
+
+    doc.update_object(snap.pxref, snap.page_obj)
+    doc.reload_page(doc[snap.page_idx])
+
+    if sticky_cache is not None:
+        stale_s = [k for k, v in sticky_cache.items() if v.get("page_idx") == snap.page_idx]
+        for k in stale_s:
+            sticky_cache.pop(k, None)
+        for k, v in snap.sticky_entries.items():
+            sticky_cache[k] = dict(v)
+
+    if freetext_meta is not None:
+        pg = doc[snap.page_idx]
+        alive_xrefs = {a.xref for a in (pg.annots() or ())}
+        del pg
+        for k in list(freetext_meta.keys()):
+            if k in snap.annot_objs and k not in alive_xrefs:
+                freetext_meta.pop(k, None)
+        for k, v in snap.freetext_entries.items():
+            freetext_meta[k] = dict(v)
+
+    return snap.page_idx
+
+
+class DocumentCommandHistory:
+    """Bellek bütçeli, sekme bazlı birleşik Geri Al / Yinele (Undo / Redo) komut yığını."""
+
+    def __init__(self, max_steps: int = 45, max_bytes: int = 24 * 1024 * 1024):
+        self.max_steps = max(5, int(max_steps))
+        self.max_bytes = max(2 * 1024 * 1024, int(max_bytes))
+        self._undo_stack: list[HistoryEntry] = []
+        self._redo_stack: list[HistoryEntry] = []
+        self._total_bytes: int = 0
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo_stack)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo_stack)
+
+    @property
+    def undo_label(self) -> str:
+        return self._undo_stack[-1].label if self._undo_stack else ""
+
+    @property
+    def redo_label(self) -> str:
+        return self._redo_stack[-1].label if self._redo_stack else ""
+
+    def clear(self):
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._total_bytes = 0
+
+    def _recalc_bytes(self):
+        self._total_bytes = sum(e.approx_bytes for e in self._undo_stack) + sum(
+            e.approx_bytes for e in self._redo_stack
+        )
+
+    def _enforce_limits(self):
+        while len(self._undo_stack) > self.max_steps:
+            ev = self._undo_stack.pop(0)
+            self._total_bytes = max(0, self._total_bytes - ev.approx_bytes)
+        while len(self._undo_stack) > 1 and self._total_bytes > self.max_bytes:
+            ev = self._undo_stack.pop(0)
+            self._total_bytes = max(0, self._total_bytes - ev.approx_bytes)
+
+    def record(
+        self,
+        label: str,
+        before: list[PageSnapshot],
+        after: list[PageSnapshot],
+        *,
+        clear_text: bool = False,
+        layout_changed: bool = False,
+    ):
+        if not before or not after:
+            return
+        entry_bytes = sum(s.approx_bytes for s in before) + sum(s.approx_bytes for s in after)
+        entry = HistoryEntry(
+            label=label,
+            before=before,
+            after=after,
+            clear_text=clear_text,
+            layout_changed=layout_changed,
+            approx_bytes=entry_bytes,
+        )
+        self._undo_stack.append(entry)
+        self._redo_stack.clear()
+        self._recalc_bytes()
+        self._enforce_limits()
+
+    def undo(
+        self,
+        doc: pymupdf.Document,
+        sticky_cache: dict[int, dict] | None = None,
+        freetext_meta: dict[int, dict] | None = None,
+    ) -> HistoryApplyResult | None:
+        if not self._undo_stack:
+            return None
+        entry = self._undo_stack.pop()
+        pages: list[int] = []
+        for snap in entry.before:
+            if 0 <= snap.page_idx < doc.page_count:
+                restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
+                pages.append(snap.page_idx)
+        self._redo_stack.append(entry)
+        return HistoryApplyResult(
+            label=entry.label,
+            page_indices=pages,
+            clear_text=entry.clear_text,
+            layout_changed=entry.layout_changed,
+        )
+
+    def redo(
+        self,
+        doc: pymupdf.Document,
+        sticky_cache: dict[int, dict] | None = None,
+        freetext_meta: dict[int, dict] | None = None,
+    ) -> HistoryApplyResult | None:
+        if not self._redo_stack:
+            return None
+        entry = self._redo_stack.pop()
+        pages: list[int] = []
+        for snap in entry.after:
+            if 0 <= snap.page_idx < doc.page_count:
+                restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
+                pages.append(snap.page_idx)
+        self._undo_stack.append(entry)
+        return HistoryApplyResult(
+            label=entry.label,
+            page_indices=pages,
+            clear_text=entry.clear_text,
+            layout_changed=entry.layout_changed,
+        )
