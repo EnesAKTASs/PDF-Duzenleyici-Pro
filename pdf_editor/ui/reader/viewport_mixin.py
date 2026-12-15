@@ -107,6 +107,8 @@ class ReaderViewportMixin:
                         if self.view_mode == "continuous":
                             # force=False ile zaten çizilmiş sayfaları tekrar rasterize etmeden sadece yeni girenleri ekle
                             self._sync_continuous_visible_pages(force=False)
+        if self.doc is not None and hasattr(self, "_schedule_session_save"):
+            self._schedule_session_save()
 
     def rotate_current_view(self):
         if self.doc is None:
@@ -489,6 +491,8 @@ class ReaderViewportMixin:
         self.v_scrollbar.set(first, last)
         if self.view_mode == "continuous" and self._continuous_layout:
             self._schedule_continuous_sync()
+        if self.doc is not None and hasattr(self, "_schedule_session_save"):
+            self._schedule_session_save()
 
     def _schedule_continuous_sync(self):
         if self._cont_sync_job is not None:

@@ -9,9 +9,9 @@ Windows için PyMuPDF ve CustomTkinter tabanlı, **modern şerit arayüzlü**, *
 
 ## Öne Çıkan Özellikler
 
-- **Okuma & Çoklu Sekme:** Tek/Çift/Sürekli sayfa modları, kalan sayfa & tema (Normal / Sepya / Gece) hatırlama, **Dosya** menüsünde Son Açılan Dosyalar, şifreli PDF açma/kaydetme ve Tek Örnek (Single-Instance) pencere yönetimi.
-- **Ofis & Resmî İşler (Form, İmza, Kaşe, Sansür):** Etkileşimli **AcroForm** form doldurma, kâğıt arka planını otomatik temizleyen **Şeffaf El Yazısı İmzası**, 7 hazır Türkçe resmî kaşe + logo ekleme (taşıma ve köşeden boyutlandırma), **300 DPI Bölge Kırpma (Snapshot → Pano/PNG)**, kalıcı **Sansürleme (Redaction)**, **Tümünü Düzleştir (Flatten)** ve meta veri temizliği.
-- **Çizim, Not & Doğrudan Metin Düzenleme:** Kalem, kaligrafi/fosforlu uçlar, geometrik şekil ve oklar, sürüklenip büyütülebilen **Metin Kutusu**, modern **Yapışkan Not**, tıklanabilir içindekiler/web bağlantıları ve mevcut fontu koruyan **Doğrudan Metin Düzenleme** (`Ctrl+Z` / `Ctrl+Y` tüm işlemler için global geri/ileri alma).
+- **Okuma, Çoklu Sekme & Tam Temalar:** Tek/Çift/Sürekli sayfa modları, Tam Koyu / Tam Beyaz / Klasik Krem arayüz temaları, kapanışta açık tüm sekmeleri ve kaydırma yüzdesini hatırlama, **Dosya** menüsünde Son Açılan Dosyalar, şifreli PDF açma/kaydetme ve Tek Örnek (Single-Instance) pencere yönetimi.
+- **Ofis & Resmî İşler (Tablo → Excel, Üst/Altbilgi, Form, İmza, Kaşe, Sansür):** Tek tıkla **PDF Tablosundan Excel (.xlsx) / CSV Çıkarma**, **Üstbilgi / Altbilgi & Sayfa Numarası Ekleme**, etkileşimli **AcroForm** form doldurma, kâğıt arka planını temizleyen **Şeffaf El Yazısı İmzası**, 7 Türkçe resmî kaşe + logo, **300 DPI Bölge Kırpma (Snapshot)**, kalıcı **Sansürleme (Redaction)**, **Tümünü Düzleştir (Flatten)** ve meta veri temizliği.
+- **Ölçüm, Çizim, Not & Sesli Okuma:** Ölçekli **Mesafe / Çevre / Alan Ölçümü**, **Windows Yerleşik Sesli Okuma (TTS)** ile canlı cümle takibi, kalem/fosforlu, şekil/oklar, **Metin Kutusu**, **Yapışkan Not**, içindekiler/web bağlantıları ve **Doğrudan Metin Düzenleme** (`Ctrl+Z` / `Ctrl+Y` tüm işlemler için global geri/ileri alma).
 - **Hibrit Yapay Zekâ Çeviri & Not Defteri:** Seçili cümlede anlık çeviri balonu ve vurgula/altını çiz/üstü çizili hızlı aksiyonlar (Google Gemini, OpenAI uyumlu API'ler veya ücretsiz çevrimdışı yerel Ollama), SQLite çeviri önbelleği ve kişisel çalışma notlarını dışa aktarma.
 - **WinRT OCR & PDF Araçları:** Windows yerleşik OCR motoruyla taranmış ve yan/ters dönmüş PDF'lerden metin tanıma, görsel sayfa düzenleme, birleştirme, sıkıştırma, filigran ve Office / JPG-PNG ↔ PDF dönüştürücü.
 
@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.2.0** | 2026-12-15 | **Üretkenlik & Erişilebilirlik Gücü:** Tek tıkla PDF Tablosu → Excel (`.xlsx`)/.CSV çıkarma, Üstbilgi/Altbilgi & Sayfa Numarası, Windows yerleşik Sesli Okuma (TTS), Mesafe/Çevre/Alan Ölçüm araçları, Tam Koyu/Beyaz tema ve çoklu sekme oturumu geri yükleme |
 | **v3.1.1** | 2026-12-15 | Uygulama içi Güncelleme Merkezi'ne **Sürüm Geçmişi** sekmesi, uzak `release_history` senkronizasyonu ve GitHub `README.md` / `CHANGELOG.md` sürüm günlüğü |
 | **v3.1.0** | 2026-12-15 | **Ofis & Resmî Güç:** AcroForm form doldurma, şeffaf el yazısı imzası & Türkçe kaşe/logo (boyutlandırma + 4 rotasyon), 300 DPI Snapshot, kalıcı Sansürleme (Redaction), Flatten & Meta Veri Temizliği |
 | **v3.0.0** | 2026-12-14 | Birleşik Global `Ctrl+Z` / `Ctrl+Y`, okuma oturumu ve son dosyalar hafızası, şifreli PDF desteği, Single-Instance sekme açma ve 6 modüllü `reader/` mimarisi |
@@ -42,5 +43,5 @@ python main.py
 Yeni sürüm paketi üretmek ve GitHub + sürüm günlüğünü güncellemek için:
 
 ```powershell
-python guncelleme_yayinla.py --version 3.1.1 --notes "..." --push
+python guncelleme_yayinla.py --version 3.2.0 --notes "..." --push
 ```

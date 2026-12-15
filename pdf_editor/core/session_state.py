@@ -165,3 +165,81 @@ class ReadingSessionManager:
 
     def clear_recent_files(self):
         self._write_all({})
+
+    @property
+    def workspace_path(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.state_path)), "workspace_session.json")
+
+    def save_workspace_session(
+        self,
+        open_tabs: list[dict[str, Any]],
+        *,
+        active_path: str = "",
+        app_theme: str = "cream",
+        window_geometry: str = "",
+        allow_temp: bool = False,
+    ):
+        """Açık sekme listesini, aktif sekmeyi, pencere temasını ve boyutunu atomik kaydeder."""
+        clean_tabs: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for t in open_tabs:
+            p = str(t.get("path") or "")
+            if not p or (not allow_temp and _is_temp_path(p)):
+                continue
+            abs_p = os.path.abspath(p)
+            nk = _norm_key(abs_p)
+            if nk in seen:
+                continue
+            seen.add(nk)
+            clean_tabs.append({"path": abs_p, "page": max(0, int(t.get("page", 0)))})
+
+        payload = {
+            "tabs": clean_tabs,
+            "active_path": os.path.abspath(active_path) if active_path else "",
+            "app_theme": app_theme if app_theme in ("cream", "white", "dark") else "cream",
+            "window_geometry": str(window_geometry or ""),
+            "ts": time.time(),
+        }
+        parent = os.path.dirname(os.path.abspath(self.workspace_path))
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp_w = tempfile.mkstemp(prefix=".ws_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=1)
+            os.replace(tmp_w, self.workspace_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_w):
+                    os.remove(tmp_w)
+            except Exception:
+                pass
+
+    def load_workspace_session(self, *, existing_only: bool = True) -> dict[str, Any]:
+        """Önceki kapanışta açık kalan PDF sekmelerini ve arayüz temasını yükler."""
+        empty: dict[str, Any] = {"tabs": [], "active_path": "", "app_theme": "cream", "window_geometry": ""}
+        if not os.path.isfile(self.workspace_path):
+            return empty
+        try:
+            with open(self.workspace_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if not isinstance(raw, dict):
+                return empty
+            tabs_out: list[dict[str, Any]] = []
+            for t in raw.get("tabs") or []:
+                if not isinstance(t, dict):
+                    continue
+                p = str(t.get("path") or "")
+                if not p:
+                    continue
+                if existing_only and not os.path.isfile(p):
+                    continue
+                tabs_out.append({"path": p, "page": max(0, int(t.get("page", 0)))})
+            th = str(raw.get("app_theme") or "cream")
+            return {
+                "tabs": tabs_out,
+                "active_path": str(raw.get("active_path") or ""),
+                "app_theme": th if th in ("cream", "white", "dark") else "cream",
+                "window_geometry": str(raw.get("window_geometry") or ""),
+            }
+        except Exception:
+            return empty

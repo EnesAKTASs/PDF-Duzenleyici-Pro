@@ -561,6 +561,85 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.line([23, 33, 30, 40, 43, 24], fill="#059669", width=5)
     set_icon("clean_meta", im, 18, with_large=True)
 
+    # Üstbilgi / Altbilgi & Sayfa Numarası
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([12, 8, 52, 56], radius=6, fill="#FFFFFF", outline="#64748B", width=3)
+    d.rectangle([17, 13, 47, 20], fill="#93C5FD")
+    d.line([18, 28, 46, 28], fill="#CBD5E1", width=3)
+    d.line([18, 36, 40, 36], fill="#CBD5E1", width=3)
+    d.rectangle([22, 45, 42, 52], fill="#EA580C")
+    set_icon("header_footer", im, 18, with_large=True)
+
+    # Windows Yerleşik Sesli Okuma (Hoparlör + Ses Dalgaları)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(12, 24), (24, 24), (36, 13), (36, 51), (24, 40), (12, 40)], fill="#DBEAFE", outline="#1D4ED8", width=3)
+    d.arc([34, 20, 46, 44], start=300, end=60, fill="#2563EB", width=4)
+    d.arc([36, 12, 56, 52], start=300, end=60, fill="#3B82F6", width=4)
+    set_icon("tts_read", im, 18, with_large=True)
+
+    # PDF Tablosundan Excel (.xlsx / .csv) Çıkarma
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 10, 54, 54], radius=7, fill="#ECFDF5", outline="#15803D", width=4)
+    d.rectangle([12, 12, 52, 24], fill="#15803D")
+    d.line([28, 12, 28, 52], fill="#16A34A", width=3)
+    d.line([41, 24, 41, 52], fill="#22C55E", width=2)
+    d.line([12, 34, 52, 34], fill="#22C55E", width=2)
+    d.line([12, 44, 52, 44], fill="#22C55E", width=2)
+    set_icon("table_excel", im, 18, with_large=True)
+
+    # Ölçüm Cetveli (Genel / Mesafe)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([8, 22, 56, 42], radius=5, fill="#E0F2FE", outline="#0284C7", width=4)
+    for tx in (16, 24, 32, 40, 48):
+        th = 11 if tx in (16, 32, 48) else 7
+        d.line([tx, 22, tx, 22 + th], fill="#0369A1", width=3)
+    set_icon("measure", im, 18, with_large=True)
+
+    # Mesafe (2 Nokta Ölçü Okları)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([12, 18, 12, 46], fill="#0369A1", width=4)
+    d.line([52, 18, 52, 46], fill="#0369A1", width=4)
+    d.line([14, 32, 50, 32], fill="#0284C7", width=4)
+    d.polygon([(13, 32), (22, 25), (22, 39)], fill="#0284C7")
+    d.polygon([(51, 32), (42, 25), (42, 39)], fill="#0284C7")
+    set_icon("measure_dist", im, 18, with_large=True)
+
+    # Çevre (Açık Çokgen Kenar Uzunlukları)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.line([(12, 48), (18, 18), (48, 16), (52, 46)], fill="#0284C7", width=4)
+    for px, py in ((12, 48), (18, 18), (48, 16), (52, 46)):
+        d.ellipse([px - 5, py - 5, px + 5, py + 5], fill="#BAE6FD", outline="#0369A1", width=3)
+    set_icon("measure_perim", im, 18, with_large=True)
+
+    # Alan (Taralı Çokgen)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(12, 46), (18, 16), (50, 20), (46, 50)], fill="#BAE6FD", outline="#0284C7", width=4)
+    d.line([20, 36, 38, 22], fill="#0369A1", width=2)
+    d.line([28, 44, 44, 30], fill="#0369A1", width=2)
+    set_icon("measure_area", im, 18, with_large=True)
+
+    # Tam Beyaz & Tam Koyu Tema İkonları
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([18, 18, 46, 46], fill="#FEF08A", outline="#D97706", width=4)
+    for px0, py0, px1, py1 in [(32, 6, 32, 13), (32, 51, 32, 58), (6, 32, 13, 32), (51, 32, 58, 32)]:
+        d.line([px0, py0, px1, py1], fill="#D97706", width=4)
+    set_icon("theme_white", im, 18, with_large=True)
+
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([10, 10, 54, 54], fill="#1E293B", outline="#475569", width=3)
+    d.ellipse([22, 18, 46, 46], fill="#FDE68A")
+    d.ellipse([29, 15, 50, 42], fill="#1E293B")
+    set_icon("theme_dark", im, 18, with_large=True)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

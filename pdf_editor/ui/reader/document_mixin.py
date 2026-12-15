@@ -115,29 +115,207 @@ class ReaderDocumentMixin:
             self.update_idletasks()
             self.render_view()
 
+    def _sync_reading_theme_buttons(self):
+        t = READING_THEMES.get(self.reading_theme, READING_THEMES["normal"])
+        is_dark = self.reading_theme == "dark"
+        is_sepia = self.reading_theme == "sepia"
+        if hasattr(self, "btn_reading_theme"):
+            self.btn_reading_theme.configure(
+                text=f"Tema:\n{t['label']}",
+                fg_color="#282C34" if is_dark else ("#FEF3C7" if is_sepia else "transparent"),
+                hover_color="#383D47" if is_dark else ("#FDE68A" if is_sepia else COLORS["tab_hover"]),
+                border_width=1 if (is_dark or is_sepia) else 0,
+                border_color="#4B5563" if is_dark else ("#F59E0B" if is_sepia else COLORS["border"]),
+                text_color="#E5E7EB" if is_dark else ("#78350F" if is_sepia else COLORS["text_main"]),
+            )
+        cur_ui = getattr(self, "app_ui_theme", "cream")
+        if hasattr(self, "btn_theme_white"):
+            self._style_action_btn(self.btn_theme_white, cur_ui == "white", inactive_fg="transparent")
+        if hasattr(self, "btn_theme_dark"):
+            self._style_action_btn(self.btn_theme_dark, cur_ui == "dark", inactive_fg="transparent")
+
     def set_reading_theme(self, theme_key: str):
         if theme_key not in READING_THEMES:
             theme_key = "normal"
         self.reading_theme = theme_key
         t = READING_THEMES[theme_key]
         self.canvas.configure(bg=t["canvas_bg"])
-        is_dark = theme_key == "dark"
-        is_sepia = theme_key == "sepia"
-        self.btn_reading_theme.configure(
-            text=f"Tema:\n{t['label']}",
-            fg_color="#282C34" if is_dark else ("#FEF3C7" if is_sepia else "transparent"),
-            hover_color="#383D47" if is_dark else ("#FDE68A" if is_sepia else "#F3EFE8"),
-            border_width=1 if (is_dark or is_sepia) else 0,
-            border_color="#4B5563" if is_dark else ("#F59E0B" if is_sepia else COLORS["border"]),
-            text_color="#E5E7EB" if is_dark else ("#78350F" if is_sepia else "#2C2622"),
-        )
+        self._sync_reading_theme_buttons()
         self.render_view()
+        self._schedule_session_save()
         self.status_label.configure(text=f"Okuma modu: {t['label']} (Değiştirmek için Ctrl+D)")
 
     def cycle_reading_theme(self):
         order = ("normal", "sepia", "dark")
         cur_i = order.index(self.reading_theme) if self.reading_theme in order else 0
         self.set_reading_theme(order[(cur_i + 1) % len(order)])
+
+    def set_app_theme(self, theme_key: str, *, save_pref: bool = True):
+        """Tüm uygulama arayüzünü (Ribbon, sekmeler, paneller, alt bar ve PDF sayfaları) Tam Beyaz / Tam Koyu / Klasik temaya geçirir."""
+        key = apply_ui_palette(theme_key)
+        self.app_ui_theme = key
+        ctk.set_appearance_mode(UI_THEMES[key]["ctk_mode"])
+
+        self.configure(fg_color=COLORS["bg_main"])
+        self.ribbon_tabs_bar.configure(fg_color=COLORS["ribbon_header_bg"])
+        self._dedicated_tabs_row.configure(fg_color=COLORS["ribbon_tab_row_bg"])
+        self.toolbar.configure(fg_color=COLORS["ribbon_body_bg"])
+        if hasattr(self, "_toolbar_bottom_line"):
+            self._toolbar_bottom_line.configure(fg_color=COLORS["ribbon_sep"])
+        self._ribbon_canvas.configure(bg=COLORS["ribbon_body_bg"])
+        self._ribbon_inner.configure(fg_color=COLORS["ribbon_body_bg"])
+        self._btn_rib_scroll_l.configure(fg_color=COLORS["bg_card"], hover_color=COLORS["sand_hover"], text_color=COLORS["text_muted"])
+        self._btn_rib_scroll_r.configure(fg_color=COLORS["bg_card"], hover_color=COLORS["sand_hover"], text_color=COLORS["text_muted"])
+        self._qa_sep.configure(fg_color=COLORS["ribbon_sep"])
+
+        self.btn_toggle_left.configure(hover_color=COLORS["ribbon_tab_hover"], text_color=COLORS["sand_text"])
+        self.btn_toggle_right.configure(hover_color=COLORS["ribbon_tab_hover"], text_color=COLORS["sand_text"])
+        self.btn_fullscreen.configure(hover_color=COLORS["ribbon_tab_hover"])
+        self.btn_tools_top.configure(
+            fg_color=COLORS["tools_bg"],
+            hover_color=COLORS["tools_hover"],
+            border_color=COLORS["tools_border"],
+            text_color=COLORS["tools_text"],
+        )
+        if not self._has_pending_remote_update:
+            self.btn_check_updates.configure(
+                fg_color=COLORS["update_btn_bg"],
+                hover_color=COLORS["update_btn_hover"],
+                border_color=COLORS["update_btn_border"],
+                text_color=COLORS["update_btn_text"],
+            )
+        self.btn_find.configure(
+            fg_color=COLORS["peach_bg"] if self._find_bar_visible else COLORS["find_bg"],
+            hover_color=COLORS["tab_hover"],
+            border_color=COLORS["peach_border"] if self._find_bar_visible else COLORS["find_border"],
+            text_color=COLORS["find_text"],
+        )
+
+        for lbl_g in getattr(self, "_ribbon_grp_labels", ()):
+            try:
+                lbl_g.configure(text_color=COLORS["ribbon_group_title"])
+            except Exception:
+                pass
+        for sep_g in getattr(self, "_ribbon_grp_seps", ()):
+            try:
+                sep_g.configure(fg_color=COLORS["ribbon_sep"])
+            except Exception:
+                pass
+
+        for bar_attr in ("tab_bar", "sticky_bar", "pen_bar", "shape_bar", "measure_bar", "tts_bar", "bottom_bar"):
+            bar = getattr(self, bar_attr, None)
+            if bar is not None:
+                try:
+                    bar.configure(
+                        fg_color=COLORS["tab_bg"] if bar_attr == "tab_bar" else (COLORS["bg_card"] if bar_attr == "bottom_bar" else COLORS["bg_surface"]),
+                        border_color=COLORS["border"],
+                    )
+                except Exception:
+                    pass
+
+        for sb_attr in ("left_sidebar", "right_panel"):
+            sb = getattr(self, sb_attr, None)
+            if sb is not None:
+                sb.configure(fg_color=COLORS["bg_surface"], border_color=COLORS["border"])
+
+        for tv_attr in ("left_tabs", "right_tabs"):
+            tv = getattr(self, tv_attr, None)
+            if tv is not None:
+                tv.configure(
+                    fg_color=COLORS["bg_surface"],
+                    segmented_button_fg_color=COLORS["tab_bg"],
+                    segmented_button_selected_color=COLORS["peach_bg"],
+                    segmented_button_selected_hover_color=COLORS["peach_hover"],
+                    segmented_button_unselected_color=COLORS["tab_bg"],
+                    text_color=COLORS["text_main"],
+                )
+
+        for frm_attr in ("notes_list_frame", "glossary_list_frame", "history_list_frame"):
+            frm = getattr(self, frm_attr, None)
+            if frm is not None:
+                frm.configure(fg_color=COLORS["bg_card"])
+
+        for inp_attr in ("toc_search_entry", "entry_page", "entry_glossary_src", "entry_glossary_tgt", "note_box"):
+            inp = getattr(self, inp_attr, None)
+            if inp is not None:
+                inp.configure(
+                    fg_color=COLORS["input_bg"],
+                    border_color=COLORS["sand_border"],
+                    text_color=COLORS["text_main"],
+                )
+
+        if hasattr(self, "center_viewer_frame"):
+            self.center_viewer_frame.configure(bg=COLORS["border"])
+        if hasattr(self, "_toc_tree_wrap"):
+            self._toc_tree_wrap.configure(bg=COLORS["bg_surface"])
+        if hasattr(self, "thumbs_canvas"):
+            self.thumbs_canvas.configure(bg=COLORS["bg_surface"])
+            self.thumbs_inner.configure(bg=COLORS["bg_surface"])
+
+        try:
+            st = ttk.Style()
+            st.configure(
+                "Toc.Treeview",
+                background=COLORS["bg_surface"],
+                fieldbackground=COLORS["bg_surface"],
+                foreground=COLORS["text_main"],
+            )
+            st.map(
+                "Toc.Treeview",
+                background=[("selected", COLORS["peach_bg"])],
+                foreground=[("selected", COLORS["text_main"])],
+            )
+            st.configure(
+                "Toc.Treeview.Heading",
+                background=COLORS["bg_card"],
+                foreground=COLORS["text_muted"],
+            )
+        except Exception:
+            pass
+
+        for lbl_attr, col_key in (
+            ("lbl_doc_title", "text_main" if self.doc is not None else "text_muted"),
+            ("status_label", "text_muted"),
+            ("lbl_credit", "credit_text"),
+            ("lbl_page_count", "text_muted"),
+            ("lbl_zoom", "text_main"),
+            ("lbl_toc_source", "text_muted"),
+            ("lbl_tts_status", "text_muted"),
+        ):
+            lbl_w = getattr(self, lbl_attr, None)
+            if lbl_w is not None:
+                lbl_w.configure(text_color=COLORS[col_key])
+
+        if hasattr(self, "find_bar") and hasattr(self.find_bar, "configure"):
+            try:
+                self.find_bar.configure(fg_color=COLORS["bg_surface"], border_color=COLORS["border"])
+            except Exception:
+                pass
+
+        # Dosya açılır menüsünü yeni tema renkleriyle tazele
+        if getattr(self, "_file_menu_popup", None) is not None:
+            try:
+                self._file_menu_popup.destroy()
+            except Exception:
+                pass
+            self._file_menu_open = False
+            self._build_file_dropdown_menu()
+
+        self.select_ribbon_tab(self._active_ribbon_tab)
+        self.set_interaction_mode(self.interaction_mode)
+        self._sync_view_mode_buttons()
+        self._sync_sidebar_toggle_buttons()
+        self._render_tab_bar()
+
+        target_reading = UI_THEMES[key]["reading_theme"]
+        self.reading_theme = target_reading
+        self.canvas.configure(bg=READING_THEMES[target_reading]["canvas_bg"])
+        self._sync_reading_theme_buttons()
+        self.render_view()
+
+        if save_pref:
+            self._flush_workspace_session_now()
+        self.status_label.configure(text=f"Uygulama teması: {UI_THEMES[key]['label']}")
 
     def _setup_windows_drag_drop(self):
         if sys.platform != "win32" or self._dnd_old_proc is not None or not self.winfo_exists():
@@ -481,18 +659,85 @@ class ReaderDocumentMixin:
             scroll_frac_y=scroll_y,
         )
 
+    def _flush_workspace_session_now(self):
+        self._session_save_job = None
+        self._save_recent_doc_state()
+        self._save_all_tabs_recent_state()
+
+    def _schedule_session_save(self):
+        job = getattr(self, "_session_save_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        try:
+            self._session_save_job = self.after(1200, self._flush_workspace_session_now)
+        except Exception:
+            self._session_save_job = None
+
+    def _restore_scroll_fraction(self, frac_y: float):
+        if not self.winfo_exists() or self.doc is None:
+            return
+        try:
+            f = max(0.0, min(1.0, float(frac_y)))
+            if self.view_mode == "continuous" and f > 0.0:
+                self.canvas.yview_moveto(f)
+                self._sync_continuous_visible_pages(force=True)
+        except Exception:
+            pass
+
+    def _restore_workspace_tabs_on_startup(self):
+        if not self.winfo_exists() or self.doc is not None:
+            return
+        ws = getattr(self, "_restore_ws_data", None) or self._session_mgr.load_workspace_session()
+        tabs = list(ws.get("tabs") or [])
+        if not tabs:
+            return
+        active_p = str(ws.get("active_path") or "")
+        for it in tabs:
+            p = str(it.get("path") or "")
+            if not p or not os.path.isfile(p):
+                continue
+            try:
+                probe = pymupdf.open(p)
+                needs_pw = bool(probe.needs_pass)
+                probe.close()
+                if needs_pw:
+                    continue
+            except Exception:
+                continue
+            self.load_pdf(p)
+            try:
+                tab_pg = int(it.get("page") or 0)
+            except (TypeError, ValueError):
+                tab_pg = 0
+            if 0 < tab_pg < self.total_pages and self.current_page == 0:
+                self.go_to_page(tab_pg)
+        if active_p:
+            for tid in self._tab_order:
+                tp = self.doc_path if tid == self._active_tab_id else self._tabs.get(tid, {}).get("doc_path")
+                if tp and is_same_path(tp, active_p):
+                    if tid != self._active_tab_id:
+                        self.switch_tab(tid)
+                    break
+
     def _save_all_tabs_recent_state(self):
         """Kapanışta yalnızca aktif sekmeyi değil, tüm açık sekmelerin kaldığı sayfaları kaydeder."""
         self._save_active_tab_snapshot()
         items: list[dict] = []
+        ws_tabs: list[dict] = []
         for tid in self._tab_order:
             st = self._tabs.get(tid)
             if not st or not st.get("doc_path"):
                 continue
+            p_str = str(st["doc_path"])
+            pg_idx = st.get("current_page", 0)
+            ws_tabs.append({"path": p_str, "page": pg_idx})
             items.append(
                 {
-                    "path": st["doc_path"],
-                    "page": st.get("current_page", 0),
+                    "path": p_str,
+                    "page": pg_idx,
                     "total_pages": st.get("total_pages", 0),
                     "view_mode": st.get("view_mode", "single"),
                     "zoom_level": st.get("zoom_level", 1.0),
@@ -503,8 +748,20 @@ class ReaderDocumentMixin:
             )
         if items:
             self._session_mgr.save_many(items)
+        try:
+            geom = self.geometry() if self.winfo_exists() and self.state() == "normal" else ""
+        except Exception:
+            geom = ""
+        self._session_mgr.save_workspace_session(
+            ws_tabs,
+            active_path=self.doc_path or "",
+            app_theme=getattr(self, "app_ui_theme", "cream"),
+            window_geometry=geom,
+        )
 
     def _clear_doc_caches(self):
+        if getattr(self, "_tts_engine", None) is not None and self._tts_engine.is_playing:
+            self.stop_read_aloud()
         self._sticky_cache.clear()
         self._freetext_meta.clear()
         self._ink_undo_stack.clear()
@@ -697,6 +954,9 @@ class ReaderDocumentMixin:
 
             self.update_idletasks()
             self.render_view()
+            if isinstance(saved_st, dict) and float(saved_st.get("scroll_frac_y") or 0.0) > 0.0 and self.view_mode == "continuous":
+                sf = float(saved_st["scroll_frac_y"])
+                self.after(20, lambda f=sf: self._restore_scroll_fraction(f))
             self._refresh_right_panel_tabs()
             self.status_label.configure(text=f"Yüklendi: {filename} ({self.total_pages} sayfa)")
         except Exception as e:
@@ -876,9 +1136,14 @@ class ReaderDocumentMixin:
         self._cancel_active_translation()
         self._cancel_active_ocr()
         shutdown_ocr_daemon()
+        if getattr(self, "_tts_engine", None) is not None:
+            try:
+                self._tts_engine.shutdown()
+            except Exception:
+                pass
         self.find_bar.cancel_pending()
         self._ui_dispatcher.stop()
-        for job_attr in ("_resize_job", "_slider_job", "_cont_sync_job", "_sel_autoscroll_job", "_sel_drag_job", "_toc_filter_job", "_ocr_apply_job", "_ribbon_layout_job"):
+        for job_attr in ("_resize_job", "_slider_job", "_cont_sync_job", "_sel_autoscroll_job", "_sel_drag_job", "_toc_filter_job", "_ocr_apply_job", "_ribbon_layout_job", "_session_save_job"):
             job = getattr(self, job_attr, None)
             if job is not None:
                 try:

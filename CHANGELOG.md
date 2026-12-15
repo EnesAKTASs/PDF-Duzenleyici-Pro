@@ -3,6 +3,15 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.2.0 — Üretkenlik & Erişilebilirlik Gücü (Tablo → Excel, Üst/Altbilgi, Sesli Okuma, Ölçüm, Tam Koyu/Beyaz Tema) (2026-12-15)
+
+- PDF Tablosundan Tek Tıkla Excel / CSV Çıkarma: Çizgili ve çizgisiz tabloları otomatik algılama veya fareyle tablo bölgesi seçme; harici kütüphane gerektirmeyen biçimli OpenXML (.xlsx), Türkçe uyumlu UTF-8-BOM (.csv) dışa aktarım, TSV pano kopyalama ve önizleme penceresi.
+- Üstbilgi / Altbilgi & Sayfa Numarası Ekleme: Sol/Orta/Sağ üstbilgi ve altbilgi alanları; {page}, {total}, {date}, {title} dinamik yer tutucuları, başlangıç numarası, sayfa aralığı ('1-3, 5'), kapak sayfasını atlama, Türkçe TrueType font desteği, 4 sayfa rotasyonu uyumu ve tam Ctrl+Z / Ctrl+Y geri alma.
+- Windows Yerleşik Sesli Okuma (TTS): Harici kütüphanesiz WinRT (Microsoft Tolga tr-TR vb.) ve SAPI sesleriyle cümle bazlı sesli okuma; oynat/duraklat/sürdür, okuma hızı, ses seçimi, ileri/geri cümle atlama ve sayfa üzerinde anlık cümle vurgusu.
+- Ölçüm Araçları (Mesafe, Çevre, Alan): cm, mm, m, in, pt birimleri ve 1:1–1:500 mimari/mühendislik ölçekleriyle canlı önizlemeli mesafe, çoklu çizgi çevre ve Shoelace alan ölçümü; kalıcı vektör + etiket anotasyonu, Silgi ve Ctrl+Z / Ctrl+Y uyumu.
+- Tam Koyu ve Tam Beyaz Tema Eklentisi: Üst şerit, yan paneller, tablar, durum çubuğu ve belge tuvalini bütüncül dönüştüren Tam Koyu, Tam Beyaz ve Klasik Krem temaları ile açılışta seçimi hatırlama.
+- Tek Örnek Çalışma & Kaldığın Yeri Hatırlama Yükseltmeleri: Dışarıdan yeni PDF açıldığında mevcut pencereyi Win32 AllowSetForegroundWindow ile öne getirme, sürekli görünüm kaydırma yüzdesini (scroll_frac_y) birebir geri yükleme ve kapanışta açık tüm sekmeleri bir sonraki açılışta kaldığı sayfalarla geri getirme.
+
 ## v3.1.1 — Sürüm Geçmişi & Güncelleme Merkezi Geliştirmesi (2026-12-15)
 
 - Uygulama içi Uzaktan Güncelleme Merkezi penceresine tüm geçmiş sürümleri kronolojik olarak listeleyen 'Sürüm Geçmişi' sekmesi eklendi.

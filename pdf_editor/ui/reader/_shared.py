@@ -34,6 +34,8 @@ from pdf_editor.config.theme import (
     SHAPE_TOOL_SPECS,
     STICKY_THEMES,
     TAB_GRID_TITLE,
+    UI_THEMES,
+    apply_ui_palette,
     get_resource_path,
 )
 from pdf_editor.core.annotations import (
@@ -72,16 +74,39 @@ from pdf_editor.core.forms import (
     extract_page_widgets,
     offset_page_widgets,
 )
+from pdf_editor.core.header_footer import (
+    apply_header_footer,
+    parse_page_range_spec,
+)
 from pdf_editor.core.history import (
     DocumentCommandHistory,
     PageSnapshot,
     capture_catalog_acro_state,
     capture_page_snapshot,
 )
+from pdf_editor.core.measure import (
+    MEASURE_UNIT_SPECS,
+    compute_distance_metrics,
+    compute_polygon_area_and_perimeter,
+    compute_polyline_perimeter,
+    create_measurement_annot,
+)
 from pdf_editor.core.signatures import (
     SignatureStore,
     capture_page_snapshot_pil,
     copy_pil_image_to_clipboard,
+)
+from pdf_editor.core.table_export import (
+    export_tables_to_csv,
+    export_tables_to_xlsx,
+    extract_tables_from_document,
+    extract_tables_from_page,
+    tables_to_tsv,
+)
+from pdf_editor.core.tts_engine import (
+    WindowsTTSEngine,
+    get_tts_engine,
+    split_page_sentences,
 )
 from pdf_editor.core.ocr_engine import (
     apply_ocr_results_to_pdf_doc,
@@ -125,10 +150,12 @@ from pdf_editor.services.translator import (
 )
 from pdf_editor.ui.icons import apply_crisp_window_icon, create_modern_icons
 from pdf_editor.ui.office_popups import (
+    HeaderFooterDialog,
     InlineWidgetEditorPopup,
     SignaturePadDialog,
     SnapshotToastPopup,
     StampPickerDialog,
+    TableExportDialog,
 )
 from pdf_editor.ui.popups import (
     FindBarWidget,

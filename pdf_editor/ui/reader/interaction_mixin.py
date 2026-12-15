@@ -59,6 +59,11 @@ class ReaderInteractionMixin:
         return None
 
     def _on_canvas_hover(self, event):
+        if self._active_measure is not None and self.interaction_mode == "measure":
+            cx = self.canvas.canvasx(event.x)
+            cy = self.canvas.canvasy(event.y)
+            self._on_measure_drag_or_move(cx, cy)
+            return
         if (
             self._active_stroke is not None
             or self._active_shape is not None
@@ -87,7 +92,7 @@ class ReaderInteractionMixin:
             new_cursor = "circle" if self.pen_eraser_mode else "tcross"
         elif self.interaction_mode in ("freetext", "stamp_place"):
             new_cursor = "tcross"
-        elif self.interaction_mode in ("snapshot", "redact"):
+        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "measure"):
             new_cursor = "crosshair"
         elif self.interaction_mode == "form":
             new_cursor = "hand2"
@@ -391,12 +396,20 @@ class ReaderInteractionMixin:
             self._place_pending_stamp_at(p_entry, cx, cy)
             return
 
-        if self.interaction_mode in ("snapshot", "redact"):
+        if self.interaction_mode in ("snapshot", "redact", "table_crop"):
             self._close_sticky_popup()
             self._close_freetext_editor()
             self._close_widget_editor()
             self._close_selection_toolbar()
             self._start_crop_box(self.interaction_mode, p_entry, cx, cy)
+            return
+
+        if self.interaction_mode == "measure":
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            self._close_widget_editor()
+            self._close_selection_toolbar()
+            self._on_measure_click(p_entry, cx, cy)
             return
 
         if self.interaction_mode == "form":
@@ -1064,12 +1077,15 @@ class ReaderInteractionMixin:
         rx0, ry0 = min(box["x0"], px), min(box["y0"], py)
         rx1, ry1 = max(box["x0"], px), max(box["y0"], py)
         is_red = box["mode"] == "redact"
+        is_tbl = box["mode"] == "table_crop"
+        outline_col = "#DC2626" if is_red else ("#15803D" if is_tbl else "#D97706")
+        fill_col = "#111827" if is_red else ("#DCFCE7" if is_tbl else "#FEF3C7")
         self.canvas.create_rectangle(
             rx0, ry0, rx1, ry1,
-            outline="#DC2626" if is_red else "#D97706",
+            outline=outline_col,
             width=2.2,
             dash=(5, 3) if not is_red else None,
-            fill="#111827" if is_red else "#FEF3C7",
+            fill=fill_col,
             stipple="gray25",
             tags="active_crop_preview",
         )
@@ -1086,6 +1102,24 @@ class ReaderInteractionMixin:
             return
         p_entry = self._get_rendered_page_by_id(box["page_idx"])
         if p_entry is None:
+            return
+
+        if box["mode"] == "table_crop":
+            try:
+                inv_mat = p_entry["inv_pix_mat"]
+                ox, oy = p_entry["x"], p_entry["y"]
+                p_tl = pymupdf.Point(rx0 - ox, ry0 - oy) * inv_mat
+                p_br = pymupdf.Point(rx1 - ox, ry1 - oy) * inv_mat
+                disp_r = pymupdf.Rect(min(p_tl.x, p_br.x), min(p_tl.y, p_br.y), max(p_tl.x, p_br.x), max(p_tl.y, p_br.y))
+                pg = self.doc[p_entry["page_idx"]]
+                try:
+                    found = extract_tables_from_page(pg, page_idx=p_entry["page_idx"], clip_disp_rect=disp_r)
+                finally:
+                    del pg
+                self.set_interaction_mode("select")
+                self.open_table_export_dialog(initial_tables=found, skip_auto_scan=True)
+            except Exception as err:
+                messagebox.showerror("Tablo Çıkarma Hatası", f"Seçilen alandan tablo okunamadı:\n{err}")
             return
 
         if box["mode"] == "snapshot":
@@ -1224,6 +1258,221 @@ class ReaderInteractionMixin:
         self.status_label.configure(text=msg)
         if not silent:
             messagebox.showinfo("Metadata Temizliği", msg)
+
+    # ======================== v3.2: TABLO → EXCEL, ÜST/ALTBİLGİ & ÖLÇÜM ARAÇLARI ========================
+    def open_table_export_dialog(self, initial_tables: list[dict] | None = None, skip_auto_scan: bool = False):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce tablolarını aktarmak istediğiniz PDF belgesini açın.")
+            return
+        if skip_auto_scan:
+            tables = list(initial_tables or [])
+        else:
+            pg_idx = max(0, min(self.current_page, self.total_pages - 1))
+            pg = self.doc[pg_idx]
+            try:
+                tables = extract_tables_from_page(pg, page_idx=pg_idx)
+            finally:
+                del pg
+            if not tables and 1 < self.total_pages <= 20:
+                tables = extract_tables_from_document(self.doc)
+
+        TableExportDialog(
+            self,
+            self.doc,
+            self.doc_path or "",
+            tables,
+            on_start_crop_mode=lambda: self.set_interaction_mode("table_crop"),
+        )
+
+    def open_header_footer_dialog(self):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce bir PDF belgesi açın.")
+            return
+        doc_title = (self.doc.metadata or {}).get("title") or os.path.basename(self.doc_path or "Belge.pdf")
+        HeaderFooterDialog(
+            self,
+            total_pages=self.total_pages,
+            doc_title=doc_title,
+            on_apply=self.apply_header_footer_payload,
+        )
+
+    def apply_header_footer_payload(self, payload: dict) -> list[int]:
+        if self.doc is None:
+            return []
+        try:
+            rng_spec = str(payload.get("page_range") or "")
+            target_pages = parse_page_range_spec(rng_spec, self.total_pages)
+            if payload.get("skip_first_page") and 0 in target_pages:
+                target_pages = [p for p in target_pages if p != 0]
+            if not target_pages:
+                raise ValueError("Belirtilen aralıkta uygulanacak sayfa bulunamadı.")
+            before = self._capture_pages_for_history(target_pages, include_contents=True)
+            modified = apply_header_footer(
+                self.doc,
+                header_left=payload.get("header_left", ""),
+                header_center=payload.get("header_center", ""),
+                header_right=payload.get("header_right", ""),
+                footer_left=payload.get("footer_left", ""),
+                footer_center=payload.get("footer_center", ""),
+                footer_right=payload.get("footer_right", ""),
+                start_number=int(payload.get("start_number", 1)),
+                font_size=float(payload.get("font_size", 10.0)),
+                color_hex=str(payload.get("color_hex") or "#334155"),
+                margin_pt=float(payload.get("margin_pt", 24.0)),
+                skip_first_page=bool(payload.get("skip_first_page", False)),
+                page_range=rng_spec,
+                doc_path=self.doc_path or "",
+            )
+            after = self._capture_pages_for_history(modified, include_contents=True)
+            self._cmd_history.record("Üstbilgi / Altbilgi & Sayfa No", before, after, clear_text=True)
+            for p_i in modified:
+                self._invalidate_page_cache(p_i, clear_text=True)
+            self._mark_unsaved(True)
+            self.render_view()
+            self.status_label.configure(
+                text=f"✓ {len(modified)} sayfaya üstbilgi/altbilgi uygulandı (Ctrl+Z ile geri alınabilir)."
+            )
+            return modified
+        except Exception as err:
+            messagebox.showerror("Üstbilgi / Altbilgi Hatası", str(err))
+            return []
+
+    def start_measure_tool(self, kind: str = "distance"):
+        if kind not in ("distance", "perimeter", "area"):
+            kind = "distance"
+        self.measure_kind = kind
+        if hasattr(self, "cmb_measure_unit"):
+            self.measure_unit = self.cmb_measure_unit.get() or self.measure_unit
+        self.set_interaction_mode("measure")
+
+    def _on_measure_click(self, p_entry: dict, cx: float, cy: float):
+        px = max(p_entry["x"], min(cx, p_entry["x"] + p_entry["w"]))
+        py = max(p_entry["y"], min(cy, p_entry["y"] + p_entry["h"]))
+        dpt = pymupdf.Point(px - p_entry["x"], py - p_entry["y"]) * p_entry["inv_pix_mat"]
+        pt_disp = (float(dpt.x), float(dpt.y))
+
+        m = self._active_measure
+        if m is None or m["page_idx"] != p_entry["page_idx"]:
+            self._active_measure = {
+                "kind": self.measure_kind,
+                "page_idx": p_entry["page_idx"],
+                "canvas_pts": [(px, py)],
+                "disp_pts": [pt_disp],
+                "hover_pt": (px, py),
+                "hover_disp": pt_disp,
+                "dragged": False,
+            }
+            self._draw_active_measure_preview()
+            return
+
+        if m["kind"] == "distance":
+            m["canvas_pts"].append((px, py))
+            m["disp_pts"].append(pt_disp)
+            self._finish_active_measure()
+            return
+
+        lx, ly = m["canvas_pts"][-1]
+        if math.hypot(px - lx, py - ly) >= 3.0:
+            m["canvas_pts"].append((px, py))
+            m["disp_pts"].append(pt_disp)
+            m["hover_pt"] = (px, py)
+            m["hover_disp"] = pt_disp
+            self._draw_active_measure_preview()
+
+    def _on_measure_drag_or_move(self, cx: float, cy: float):
+        m = self._active_measure
+        if m is None:
+            return
+        p_entry = self._get_rendered_page_by_id(m["page_idx"])
+        if p_entry is None:
+            return
+        px = max(p_entry["x"], min(cx, p_entry["x"] + p_entry["w"]))
+        py = max(p_entry["y"], min(cy, p_entry["y"] + p_entry["h"]))
+        dpt = pymupdf.Point(px - p_entry["x"], py - p_entry["y"]) * p_entry["inv_pix_mat"]
+        if math.hypot(px - m["canvas_pts"][0][0], py - m["canvas_pts"][0][1]) >= 8.0:
+            m["dragged"] = True
+        m["hover_pt"] = (px, py)
+        m["hover_disp"] = (float(dpt.x), float(dpt.y))
+        self._draw_active_measure_preview()
+
+    def _compute_measure_label(self, kind: str, disp_pts: list[tuple[float, float]]) -> str:
+        if kind == "distance" and len(disp_pts) >= 2:
+            return compute_distance_metrics(disp_pts[0], disp_pts[1], unit=self.measure_unit, scale_ratio=self.measure_scale)["label"]
+        if kind == "perimeter" and len(disp_pts) >= 2:
+            return compute_polyline_perimeter(disp_pts, unit=self.measure_unit, scale_ratio=self.measure_scale)["label"]
+        if kind == "area" and len(disp_pts) >= 3:
+            return compute_polygon_area_and_perimeter(disp_pts, unit=self.measure_unit, scale_ratio=self.measure_scale)["label"]
+        return "Ölçüm yapılıyor..."
+
+    def _update_live_measure_readout(self) -> str:
+        m = self._active_measure
+        if m is None:
+            return ""
+        pts = list(m["disp_pts"])
+        if m.get("hover_disp") is not None:
+            pts.append(m["hover_disp"])
+        lbl = self._compute_measure_label(m["kind"], pts)
+        if hasattr(self, "lbl_measure_readout"):
+            self.lbl_measure_readout.configure(text=lbl)
+        return lbl
+
+    def _draw_active_measure_preview(self):
+        self.canvas.delete("active_measure_preview")
+        m = self._active_measure
+        if m is None:
+            return
+        cpts = list(m["canvas_pts"])
+        if m.get("hover_pt") is not None:
+            cpts.append(m["hover_pt"])
+        if len(cpts) >= 2:
+            flat = [coord for xy in cpts for coord in xy]
+            if m["kind"] == "area" and len(cpts) >= 3:
+                self.canvas.create_polygon(
+                    *flat, outline="#0284C7", width=2.0, fill="#BAE6FD",
+                    stipple="gray25", dash=(5, 3), tags="active_measure_preview",
+                )
+            else:
+                self.canvas.create_line(*flat, fill="#0284C7", width=2.2, dash=(5, 3), tags="active_measure_preview")
+        for vx, vy in m["canvas_pts"]:
+            self.canvas.create_oval(
+                vx - 3.5, vy - 3.5, vx + 3.5, vy + 3.5,
+                fill="#FFFFFF", outline="#0284C7", width=2, tags="active_measure_preview",
+            )
+        lbl = self._update_live_measure_readout()
+        if lbl and cpts:
+            tx, ty = cpts[-1][0] + 12, cpts[-1][1] - 16
+            self.canvas.create_rectangle(
+                tx - 4, ty - 9, tx + max(65, len(lbl) * 6.5), ty + 9,
+                fill="#0369A1", outline="#FFFFFF", width=1, tags="active_measure_preview",
+            )
+            self.canvas.create_text(
+                tx, ty, anchor="w", text=lbl, fill="#FFFFFF",
+                font=(FONT_FAMILY, 9, "bold"), tags="active_measure_preview",
+            )
+
+    def _finish_active_measure(self):
+        m = self._active_measure
+        self._active_measure = None
+        self.canvas.delete("active_measure_preview")
+        if m is None or self.doc is None:
+            return
+        kind = m["kind"]
+        pts = list(m["disp_pts"])
+        min_pts = 3 if kind == "area" else 2
+        if len(pts) < min_pts:
+            if hasattr(self, "lbl_measure_readout"):
+                self.lbl_measure_readout.configure(text=f"En az {min_pts} nokta seçin.")
+            return
+        lbl = self._compute_measure_label(kind, pts)
+        page_idx = m["page_idx"]
+        before = self._capture_pages_for_history([page_idx], include_contents=False)
+        create_measurement_annot(self.doc, page_idx, kind, pts, lbl)
+        after = self._capture_pages_for_history([page_idx], include_contents=False)
+        self._cmd_history.record(f"Ölçüm ({lbl})", before, after)
+        self._commit_page_edit(page_idx)
+        if hasattr(self, "lbl_measure_readout"):
+            self.lbl_measure_readout.configure(text=f"✓ {lbl}")
+        self.status_label.configure(text=f"✓ Ölçüm eklendi: {lbl} (Ctrl+Z ile geri alınabilir).")
 
     def _capture_pages_for_history(
         self, page_indices: list[int], *, include_contents: bool = False
@@ -1749,8 +1998,12 @@ class ReaderInteractionMixin:
                 self.canvas.configure(cursor="fleur")
             return
 
-        if self._active_crop_box is not None and self.interaction_mode in ("snapshot", "redact"):
+        if self._active_crop_box is not None and self.interaction_mode in ("snapshot", "redact", "table_crop"):
             self._continue_crop_box(cx, cy)
+            return
+
+        if self._active_measure is not None and self.interaction_mode == "measure":
+            self._on_measure_drag_or_move(cx, cy)
             return
 
         if self.interaction_mode == "pen":
@@ -1862,6 +2115,13 @@ class ReaderInteractionMixin:
             self._finish_crop_box()
             return
 
+        if self._active_measure is not None and self.interaction_mode == "measure":
+            m = self._active_measure
+            if m["kind"] == "distance" and m.get("dragged") and m.get("hover_disp") is not None:
+                m["disp_pts"] = [m["disp_pts"][0], m["hover_disp"]]
+                self._finish_active_measure()
+            return
+
         if self.interaction_mode == "pen":
             if self._erasing_drag:
                 self._erasing_drag = False
@@ -1935,6 +2195,9 @@ class ReaderInteractionMixin:
                 self.translate_current_selection()
 
     def _on_double_click(self, event):
+        if self.interaction_mode == "measure" and self._active_measure is not None:
+            self._finish_active_measure()
+            return
         if self.interaction_mode != "select":
             return
         cx = self.canvas.canvasx(event.x)

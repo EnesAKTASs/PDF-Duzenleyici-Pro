@@ -19,15 +19,15 @@ class ReaderToolbarMixin:
             elif active_style == "rose":
                 fg, hv, bd, tc = COLORS["rose_bg"], COLORS["rose_hover"], COLORS["rose_border"], COLORS["rose_text"]
             else:
-                fg, hv, bd, tc = "#FFF3E8", "#FFE6D0", "#F59E0B", "#9A3412"
+                fg, hv, bd, tc = COLORS["peach_bg"], COLORS["peach_hover"], COLORS["peach_border"], COLORS["peach_text"]
             btn.configure(fg_color=fg, hover_color=hv, border_width=1, border_color=bd, text_color=tc)
         else:
             btn.configure(
                 fg_color=inactive_fg,
-                hover_color="#F3EFE8" if inactive_fg == "transparent" else COLORS["sand_hover"],
+                hover_color=COLORS["tab_hover"] if inactive_fg == "transparent" else COLORS["sand_hover"],
                 border_width=0 if inactive_fg == "transparent" else 1,
                 border_color=COLORS["border"] if inactive_fg == "transparent" else COLORS["sand_border"],
-                text_color="#2C2622",
+                text_color=COLORS["text_main"],
             )
 
     def _make_ribbon_group(self, parent, title: str, has_sep: bool = True) -> ctk.CTkFrame:
@@ -41,16 +41,22 @@ class ReaderToolbarMixin:
         tools_row = ctk.CTkFrame(body, height=10, fg_color="transparent")
         tools_row.pack(side="top", fill="both", expand=True)
 
-        ctk.CTkLabel(
+        lbl_t = ctk.CTkLabel(
             body,
             text=title,
             height=16,
             font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            text_color="#6E6256",
-        ).pack(side="bottom", fill="x", pady=(1, 0))
+            text_color=COLORS["ribbon_group_title"],
+        )
+        lbl_t.pack(side="bottom", fill="x", pady=(1, 0))
+        if hasattr(self, "_ribbon_grp_labels"):
+            self._ribbon_grp_labels.append(lbl_t)
 
         if has_sep:
-            ctk.CTkFrame(grp_outer, width=1, height=10, fg_color="#E2DBD0").pack(side="right", fill="y", padx=(2, 1), pady=(4, 5))
+            sep_f = ctk.CTkFrame(grp_outer, width=1, height=10, fg_color=COLORS["ribbon_sep"])
+            sep_f.pack(side="right", fill="y", padx=(2, 1), pady=(4, 5))
+            if hasattr(self, "_ribbon_grp_seps"):
+                self._ribbon_grp_seps.append(sep_f)
 
         return tools_row
 
@@ -80,6 +86,8 @@ class ReaderToolbarMixin:
         )
         btn.pack(side="left", fill="y", padx=1, pady=1)
         self._style_action_btn(btn, active, inactive_fg="transparent")
+        if hasattr(self, "_ribbon_action_btns"):
+            self._ribbon_action_btns.append(btn)
         if tooltip:
             ModernTooltip(btn, tooltip)
         return btn
@@ -109,16 +117,22 @@ class ReaderToolbarMixin:
         )
         btn.pack(side="top", fill="x", pady=1)
         self._style_action_btn(btn, active, inactive_fg="transparent")
+        if hasattr(self, "_ribbon_action_btns"):
+            self._ribbon_action_btns.append(btn)
         if tooltip:
             ModernTooltip(btn, tooltip)
         return btn
 
     def _build_top_toolbar(self):
+        self._ribbon_grp_labels: list[ctk.CTkLabel] = []
+        self._ribbon_grp_seps: list[ctk.CTkFrame] = []
+        self._ribbon_action_btns: list[ctk.CTkButton] = []
+
         # 1) Üst Başlık, "Dosya" Açılır Menüsü & Duyarlı İkonlu Sekme Şeridi
         self.ribbon_tabs_bar = ctk.CTkFrame(
             self,
             corner_radius=0,
-            fg_color="#EFECE6",
+            fg_color=COLORS["ribbon_header_bg"],
             border_width=0,
             height=42,
         )
@@ -127,7 +141,7 @@ class ReaderToolbarMixin:
         self._top_qa_row = ctk.CTkFrame(self.ribbon_tabs_bar, corner_radius=0, fg_color="transparent", height=42)
         self._top_qa_row.pack(side="top", fill="x")
 
-        self._dedicated_tabs_row = ctk.CTkFrame(self.ribbon_tabs_bar, corner_radius=0, fg_color="#E8E3DA", height=38)
+        self._dedicated_tabs_row = ctk.CTkFrame(self.ribbon_tabs_bar, corner_radius=0, fg_color=COLORS["ribbon_tab_row_bg"], height=38)
         self._ribbon_header_layout_mode: str = ""
         self._ribbon_layout_job: str | None = None
         self._file_menu_popup: ctk.CTkFrame | None = None
@@ -168,14 +182,14 @@ class ReaderToolbarMixin:
             corner_radius=7,
             font=qa_font,
             fg_color="transparent",
-            hover_color="#E4DFD6",
+            hover_color=COLORS["ribbon_tab_hover"],
             border_width=0,
             text_color=COLORS["sand_text"],
         )
         self.btn_toggle_left.pack(side="left", padx=(0, 2))
         ModernTooltip(self.btn_toggle_left, "İçindekiler ve sayfa önizlemelerini aç/kapa (F4)")
 
-        self._qa_sep = ctk.CTkFrame(self._top_qa_row, width=1, height=22, fg_color="#D4CDC2")
+        self._qa_sep = ctk.CTkFrame(self._top_qa_row, width=1, height=22, fg_color=COLORS["ribbon_sep"])
         self._qa_sep.pack(side="left", padx=(4, 6), pady=9)
 
         # Sağ Sabit Hızlı Araçlar, Uzaktan Güncelleme & Bul Kutusu
@@ -191,7 +205,7 @@ class ReaderToolbarMixin:
             height=33,
             corner_radius=7,
             fg_color="transparent",
-            hover_color="#E4DFD6",
+            hover_color=COLORS["ribbon_tab_hover"],
             border_width=0,
         )
         self.btn_fullscreen.pack(side="right", padx=(2, 0))
@@ -208,7 +222,7 @@ class ReaderToolbarMixin:
             corner_radius=7,
             font=qa_font,
             fg_color="transparent",
-            hover_color="#E4DFD6",
+            hover_color=COLORS["ribbon_tab_hover"],
             border_width=0,
             text_color=COLORS["sand_text"],
         )
@@ -225,11 +239,11 @@ class ReaderToolbarMixin:
             height=33,
             corner_radius=7,
             font=qa_font,
-            fg_color="#EDE9FE",
-            hover_color="#DDD6FE",
+            fg_color=COLORS["tools_bg"],
+            hover_color=COLORS["tools_hover"],
             border_width=1,
-            border_color="#C4B5FD",
-            text_color="#5B21B6",
+            border_color=COLORS["tools_border"],
+            text_color=COLORS["tools_text"],
         )
         self.btn_tools_top.pack(side="right", padx=2)
         ModernTooltip(self.btn_tools_top, "Birleştirme, sayfa düzenleme, küçültme, görsel/Word/OCR dönüştürücü ve filigran")
@@ -244,11 +258,11 @@ class ReaderToolbarMixin:
             height=33,
             corner_radius=7,
             font=qa_font,
-            fg_color="#ECFDF5",
-            hover_color="#D1FAE5",
+            fg_color=COLORS["update_btn_bg"],
+            hover_color=COLORS["update_btn_hover"],
             border_width=1,
-            border_color="#A7F3D0",
-            text_color="#065F46",
+            border_color=COLORS["update_btn_border"],
+            text_color=COLORS["update_btn_text"],
         )
         self.btn_check_updates.pack(side="right", padx=2)
         ModernTooltip(self.btn_check_updates, "Güncellemeleri Denetle: Yeni sürümü uzaktan kontrol et ve tek tıkla indir")
@@ -264,11 +278,11 @@ class ReaderToolbarMixin:
             corner_radius=7,
             anchor="w",
             font=qa_font,
-            fg_color="#FFFFFF",
-            hover_color="#F8FAFC",
+            fg_color=COLORS["find_bg"],
+            hover_color=COLORS["tab_hover"],
             border_width=1,
-            border_color="#D6CFC4",
-            text_color="#475569",
+            border_color=COLORS["find_border"],
+            text_color=COLORS["find_text"],
         )
         self.btn_find.pack(side="right", padx=(2, 3))
         ModernTooltip(self.btn_find, "Belgede Metin Ara (Ctrl+F)")
@@ -329,13 +343,14 @@ class ReaderToolbarMixin:
         self.toolbar = ctk.CTkFrame(
             self,
             corner_radius=0,
-            fg_color="#FFFFFF",
+            fg_color=COLORS["ribbon_body_bg"],
             border_width=0,
             height=102,
         )
         self.toolbar.pack(fill="x", side="top")
         self.toolbar.pack_propagate(False)
-        ctk.CTkFrame(self.toolbar, height=1, corner_radius=0, fg_color="#DDD6CA").pack(side="bottom", fill="x")
+        self._toolbar_bottom_line = ctk.CTkFrame(self.toolbar, height=1, corner_radius=0, fg_color=COLORS["ribbon_sep"])
+        self._toolbar_bottom_line.pack(side="bottom", fill="x")
 
         self._btn_rib_scroll_l = ctk.CTkButton(
             self.toolbar,
@@ -344,9 +359,9 @@ class ReaderToolbarMixin:
             height=90,
             corner_radius=4,
             font=ctk.CTkFont(family=FONT_FAMILY, size=17, weight="bold"),
-            fg_color="#F8F5F0",
-            hover_color="#EAE4DA",
-            text_color="#5C5349",
+            fg_color=COLORS["bg_card"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["text_muted"],
             command=lambda: self._scroll_ribbon_horizontal(-140),
         )
         self._btn_rib_scroll_r = ctk.CTkButton(
@@ -356,21 +371,21 @@ class ReaderToolbarMixin:
             height=90,
             corner_radius=4,
             font=ctk.CTkFont(family=FONT_FAMILY, size=17, weight="bold"),
-            fg_color="#F8F5F0",
-            hover_color="#EAE4DA",
-            text_color="#5C5349",
+            fg_color=COLORS["bg_card"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["text_muted"],
             command=lambda: self._scroll_ribbon_horizontal(140),
         )
 
         self._ribbon_canvas = tk.Canvas(
             self.toolbar,
-            bg="#FFFFFF",
+            bg=COLORS["ribbon_body_bg"],
             bd=0,
             highlightthickness=0,
             height=101,
         )
         self._ribbon_canvas.pack(side="left", fill="both", expand=True)
-        self._ribbon_inner = ctk.CTkFrame(self._ribbon_canvas, height=100, corner_radius=0, fg_color="#FFFFFF")
+        self._ribbon_inner = ctk.CTkFrame(self._ribbon_canvas, height=100, corner_radius=0, fg_color=COLORS["ribbon_body_bg"])
         self._ribbon_canvas_win = self._ribbon_canvas.create_window(
             (0, 0), window=self._ribbon_inner, anchor="nw", height=100
         )
@@ -402,9 +417,9 @@ class ReaderToolbarMixin:
         self._file_menu_popup = ctk.CTkFrame(
             self,
             corner_radius=10,
-            fg_color="#FFFFFF",
+            fg_color=COLORS["bg_surface"],
             border_width=1,
-            border_color="#D6CFC4",
+            border_color=COLORS["border"],
             width=266,
             height=10,
         )
@@ -422,8 +437,8 @@ class ReaderToolbarMixin:
             icon_key: str,
             command,
             shortcut: str = "",
-            text_color: str = "#1E293B",
-            hover_color: str = "#FFF3E8",
+            text_color: str = COLORS["text_main"],
+            hover_color: str = COLORS["peach_bg"],
             fg_color: str = "transparent",
         ) -> ctk.CTkButton:
             row = ctk.CTkFrame(inner, height=36, fg_color="transparent")
@@ -450,34 +465,34 @@ class ReaderToolbarMixin:
                     text=shortcut,
                     height=18,
                     font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-                    text_color="#78716C",
+                    text_color=COLORS["text_muted"],
                     fg_color="transparent",
                 )
                 sc_lbl.place(relx=1.0, rely=0.5, x=-10, anchor="e")
             return btn
 
         self.btn_open_top = _make_menu_row(
-            "Aç", "open", self.open_pdf_dialog, shortcut="Ctrl+O", text_color="#9A3412", hover_color="#FFEDD5"
+            "Aç", "open", self.open_pdf_dialog, shortcut="Ctrl+O", text_color=COLORS["peach_text"], hover_color=COLORS["peach_bg"]
         )
         self.btn_save_pdf = _make_menu_row(
             "Kaydet", "save", self.save_pdf_inplace, shortcut="Ctrl+S", text_color=COLORS["sage_text"], hover_color=COLORS["sage_hover"]
         )
         self.btn_save_as = _make_menu_row(
-            "Farklı Kaydet", "save_as", self.save_pdf_as, shortcut="Ctrl+Shift+S", text_color="#1E3A8A", hover_color="#DBEAFE"
+            "Farklı Kaydet", "save_as", self.save_pdf_as, shortcut="Ctrl+Shift+S", text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"]
         )
 
-        ctk.CTkFrame(inner, height=1, fg_color="#EAE3D9").pack(fill="x", padx=6, pady=6)
+        ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
 
         _make_menu_row(
             "PDF Araçları (Birleştir / OCR)", "tools", self.open_pdf_tools_window,
-            text_color="#5B21B6", hover_color="#EDE9FE",
+            text_color=COLORS["tools_text"], hover_color=COLORS["tools_bg"],
         )
         _make_menu_row(
             "Güncellemeleri Denetle", "update", self.open_update_dialog,
-            text_color="#065F46", hover_color="#ECFDF5",
+            text_color=COLORS["update_btn_text"], hover_color=COLORS["update_btn_bg"],
         )
 
-        ctk.CTkFrame(inner, height=1, fg_color="#EAE3D9").pack(fill="x", padx=6, pady=6)
+        ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
 
         ctk.CTkLabel(
             inner,
@@ -604,6 +619,16 @@ class ReaderToolbarMixin:
         self._home_snap_btn = self._make_ribbon_big_btn(
             g_nav, "Ekran\nKırp", "snapshot", lambda: self.set_interaction_mode("snapshot"),
             width=62, tooltip="Sayfadan seçilen alanı 300 DPI görüntü olarak panoya kopyala",
+        )
+        quick_col = ctk.CTkFrame(g_nav, height=10, fg_color="transparent")
+        quick_col.pack(side="left", padx=(2, 1), pady=1)
+        self._make_ribbon_mini_btn(
+            quick_col, "Tablo → Excel", "table_excel", self.open_table_export_dialog,
+            width=106, tooltip="Sayfadaki PDF tablosunu tek tıkla Excel (.xlsx) veya CSV dosyasına dönüştür",
+        )
+        self._make_ribbon_mini_btn(
+            quick_col, "Sesli Oku", "tts_read", self.open_read_aloud_bar,
+            width=106, tooltip="Windows yerleşik sesli okuma motoru ile sayfayı/seçimi dinle",
         )
 
         # Grup 2: Metin, Not & İşaretleme
@@ -814,28 +839,37 @@ class ReaderToolbarMixin:
             width=72, tooltip="Sayfaya PNG/JPG görsel veya logo ekle (sürükleyip boyutlandırabilirsiniz)",
         )
 
-        # Grup 3: Snapshot & Kalıcı Sansürleme
-        g_sec = self._make_ribbon_group(panel, "Kırpma & Kalıcı Sansür")
+        # Grup 3: Snapshot, Tablo→Excel & Kalıcı Sansürleme
+        g_sec = self._make_ribbon_group(panel, "Kırpma, Tablo & Sansür")
         btn_snap = self._make_ribbon_big_btn(
             g_sec, "Ekran\nKırp", "snapshot", lambda: self.set_interaction_mode("snapshot"),
-            width=68, tooltip="Sayfadan alan seçip 300 DPI görüntü olarak panoya kopyala",
+            width=66, tooltip="Sayfadan alan seçip 300 DPI görüntü olarak panoya kopyala",
         )
         self._form_tool_btns["snapshot"] = btn_snap
+        btn_tbl = self._make_ribbon_big_btn(
+            g_sec, "Tablo\nExcel", "table_excel", self.open_table_export_dialog,
+            width=66, tooltip="Sayfadaki veya seçilen alandaki PDF tablosunu Excel / CSV olarak çıkar",
+        )
+        self._form_tool_btns["table_crop"] = btn_tbl
         btn_red = self._make_ribbon_big_btn(
             g_sec, "Bölge\nSansürle", "redact", lambda: self.set_interaction_mode("redact"),
-            width=74, tooltip="Seçilen alandaki metni, vektörü ve görseli kalıcı olarak yok et",
+            width=72, tooltip="Seçilen alandaki metni, vektörü ve görseli kalıcı olarak yok et",
         )
         self._form_tool_btns["redact"] = btn_red
 
-        # Grup 4: Sabitle & Temizle
-        g_fin = self._make_ribbon_group(panel, "Resmî Son İşlem", has_sep=False)
+        # Grup 4: Sayfa Numarası, Sabitle & Temizle
+        g_fin = self._make_ribbon_group(panel, "Sayfa No & Resmî İşlem", has_sep=False)
+        self._make_ribbon_big_btn(
+            g_fin, "Üst/Altbilgi\nSayfa No", "header_footer", self.open_header_footer_dialog,
+            width=84, tooltip="Sayfalara üstbilgi, altbilgi ve dinamik sayfa numarası ekle (Ctrl+Z destekli)",
+        )
         self._make_ribbon_big_btn(
             g_fin, "Sabitle\n(Flatten)", "flatten", self.flatten_current_document,
-            width=82, tooltip="Doldurulan formları, imzaları ve notları kalıcı sayfa katmanına göm",
+            width=78, tooltip="Doldurulan formları, imzaları ve notları kalıcı sayfa katmanına göm",
         )
         self._make_ribbon_big_btn(
             g_fin, "Gizli Veri\nTemizle", "clean_meta", self.scrub_current_metadata,
-            width=82, tooltip="Belge yazarı, uygulama ve gizli XMP metadata bilgilerini temizle",
+            width=78, tooltip="Belge yazarı, uygulama ve gizli XMP metadata bilgilerini temizle",
         )
 
     def _build_ribbon_draw_tab(self):
@@ -867,6 +901,18 @@ class ReaderToolbarMixin:
                 width=74 if len(s_lbl) >= 9 else 66, tooltip=s_tip,
             )
             self.shape_tool_btns[s_key] = sb
+
+        g_meas = self._make_ribbon_group(panel, "Ölçüm Araçları")
+        for m_k, m_lbl, m_ico, m_tip in (
+            ("distance", "Mesafe", "measure_dist", "İki nokta arasındaki çizgisel mesafeyi ölç (cm/mm/m)"),
+            ("perimeter", "Çevre", "measure_perim", "Çoklu tıklayarak kenar çevre toplamını ölç"),
+            ("area", "Alan", "measure_area", "Çokgen çizerek alan (cm²/m²) ve çevre ölç"),
+        ):
+            mb = self._make_ribbon_big_btn(
+                g_meas, m_lbl, m_ico, lambda k=m_k: self.start_measure_tool(k),
+                width=64, tooltip=m_tip,
+            )
+            self._measure_tool_btns[m_k] = mb
 
         g_edit = self._make_ribbon_group(panel, "Düzenle", has_sep=False)
         self.btn_draw_eraser = self._make_ribbon_big_btn(
@@ -928,15 +974,29 @@ class ReaderToolbarMixin:
         g_disp = self._make_ribbon_group(panel, "Ekran & Tema")
         self._make_ribbon_big_btn(
             g_disp, "90°\nDöndür", "rotate", self.rotate_current_view,
-            width=66, tooltip="Aktif sayfayı 90° sağa döndür",
+            width=64, tooltip="Aktif sayfayı 90° sağa döndür",
+        )
+        self.btn_theme_white = self._make_ribbon_big_btn(
+            g_disp, "Tam\nBeyaz", "theme_white", lambda: self.set_app_theme("white"),
+            width=64, tooltip="Tüm uygulama penceresini ve sayfaları Tam Beyaz (Açık) temaya geçir",
+            active=(getattr(self, "app_ui_theme", "cream") == "white"),
+        )
+        self.btn_theme_dark = self._make_ribbon_big_btn(
+            g_disp, "Tam\nKoyu", "theme_dark", lambda: self.set_app_theme("dark"),
+            width=64, tooltip="Tüm uygulama penceresini ve sayfaları Tam Koyu (Karanlık) temaya geçir",
+            active=(getattr(self, "app_ui_theme", "cream") == "dark"),
         )
         self.btn_reading_theme = self._make_ribbon_big_btn(
             g_disp, f"Tema:\n{READING_THEMES['normal']['label']}", "theme_mode", self.cycle_reading_theme,
-            width=70, tooltip="Okuma Modu: Normal → Sepya → Koyu (Ctrl+D)",
+            width=68, tooltip="Sayfa Okuma Filtresi: Normal → Sepya → Koyu (Ctrl+D)",
+        )
+        self._make_ribbon_big_btn(
+            g_disp, "Sesli\nOku", "tts_read", self.open_read_aloud_bar,
+            width=60, tooltip="Windows yerleşik sesli okuma çubuğunu aç",
         )
         self._make_ribbon_big_btn(
             g_disp, "Tam\nEkran", "fullscreen", self.toggle_fullscreen,
-            width=62, tooltip="Tam Ekran Modu (F11)",
+            width=60, tooltip="Tam Ekran Modu (F11)",
         )
         pan_col = ctk.CTkFrame(g_disp, height=10, fg_color="transparent")
         pan_col.pack(side="left", padx=(3, 0), pady=1)
@@ -1077,13 +1137,21 @@ class ReaderToolbarMixin:
         for k, btn in self.ribbon_tab_btns.items():
             wrap, accent = self._ribbon_tab_wrappers[k]
             if k == tab_key:
-                wrap.configure(fg_color="#FFFFFF")
-                accent.configure(fg_color="#EA580C")
-                btn.configure(fg_color="#FFFFFF", hover_color="#FFFFFF", text_color="#C2410C")
+                wrap.configure(fg_color=COLORS["ribbon_tab_active_bg"])
+                accent.configure(fg_color=COLORS["ribbon_accent"])
+                btn.configure(
+                    fg_color=COLORS["ribbon_tab_active_bg"],
+                    hover_color=COLORS["ribbon_tab_active_bg"],
+                    text_color=COLORS["ribbon_tab_active_text"],
+                )
             else:
                 wrap.configure(fg_color="transparent")
                 accent.configure(fg_color="transparent")
-                btn.configure(fg_color="transparent", hover_color="#DDD7CC", text_color="#334155")
+                btn.configure(
+                    fg_color="transparent",
+                    hover_color=COLORS["ribbon_tab_hover"],
+                    text_color=COLORS["ribbon_tab_inactive_text"],
+                )
         if hasattr(self, "_ribbon_canvas"):
             self._ribbon_canvas.xview_moveto(0.0)
             self.after_idle(self._update_ribbon_scroll_controls)
@@ -1665,6 +1733,225 @@ class ReaderToolbarMixin:
         self.shape_filled = not self.shape_filled
         self._style_action_btn(self.btn_shape_filled, self.shape_filled, inactive_fg=COLORS["sand_bg"])
 
+    def _build_measure_bar(self):
+        """Ölçüm araçları (Mesafe, Çevre, Alan) için bağlamsal ayar ve canlı sonuç çubuğu."""
+        self.measure_bar = ctk.CTkFrame(
+            self,
+            corner_radius=0,
+            fg_color=COLORS["bg_surface"],
+            border_width=1,
+            border_color=COLORS["border"],
+            height=42,
+        )
+        row = ctk.CTkFrame(self.measure_bar, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=5)
+
+        ctk.CTkLabel(
+            row,
+            text="Ölçüm:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            text_color=COLORS["text_main"],
+        ).pack(side="left", padx=(0, 6))
+
+        self._measure_bar_btns: dict[str, ctk.CTkButton] = {}
+        for mk, mlbl in (("distance", "Mesafe"), ("perimeter", "Çevre"), ("area", "Alan")):
+            b = ctk.CTkButton(
+                row,
+                text=mlbl,
+                image=self.icons[f"measure_{'dist' if mk == 'distance' else ('perim' if mk == 'perimeter' else 'area')}"],
+                compound="left",
+                command=lambda k=mk: self.start_measure_tool(k),
+                width=78,
+                height=26,
+                corner_radius=7,
+                font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            )
+            b.pack(side="left", padx=2)
+            self._measure_bar_btns[mk] = b
+
+        self._add_toolbar_sep(row)
+        ctk.CTkLabel(
+            row,
+            text="Birim:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(0, 4))
+        self.cmb_measure_unit = ctk.CTkComboBox(
+            row,
+            values=["cm", "mm", "m", "in", "pt"],
+            width=66,
+            height=26,
+            state="readonly",
+            command=lambda v: self._on_measure_unit_or_scale_change(unit=v),
+        )
+        self.cmb_measure_unit.set(self.measure_unit)
+        self.cmb_measure_unit.pack(side="left", padx=(0, 8))
+
+        ctk.CTkLabel(
+            row,
+            text="Ölçek:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(0, 4))
+        self.cmb_measure_scale = ctk.CTkComboBox(
+            row,
+            values=["1:1", "1:10", "1:20", "1:50", "1:100", "1:200", "1:500"],
+            width=82,
+            height=26,
+            state="readonly",
+            command=lambda v: self._on_measure_unit_or_scale_change(scale_str=v),
+        )
+        self.cmb_measure_scale.set("1:1")
+        self.cmb_measure_scale.pack(side="left", padx=(0, 10))
+
+        self.lbl_measure_readout = ctk.CTkLabel(
+            row,
+            text="Noktaları seçerek ölçüm yapın (Çoklu noktada bitirmek için çift tıklayın / Sağ tık)",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            text_color="#0284C7",
+        )
+        self.lbl_measure_readout.pack(side="left", padx=4)
+
+        ctk.CTkButton(
+            row,
+            text="Kapat",
+            width=58,
+            height=26,
+            corner_radius=6,
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            command=lambda: self.set_interaction_mode("select"),
+        ).pack(side="right", padx=(4, 0))
+
+    def _on_measure_unit_or_scale_change(self, unit: str | None = None, scale_str: str | None = None):
+        if unit:
+            self.measure_unit = unit
+        if scale_str and ":" in scale_str:
+            try:
+                num, den = scale_str.split(":", 1)
+                self.measure_scale = max(1e-4, float(den.strip()) / max(1e-4, float(num.strip())))
+            except Exception:
+                pass
+        if getattr(self, "_active_measure", None) is not None and hasattr(self, "_update_live_measure_readout"):
+            self._update_live_measure_readout()
+
+    def _build_tts_bar(self):
+        """Windows yerleşik sesli okuma oynatma, duraklatma, hız ve ses seçim çubuğu."""
+        self.tts_bar = ctk.CTkFrame(
+            self,
+            corner_radius=0,
+            fg_color=COLORS["bg_surface"],
+            border_width=1,
+            border_color=COLORS["border"],
+            height=42,
+        )
+        row = ctk.CTkFrame(self.tts_bar, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=5)
+
+        ctk.CTkLabel(
+            row,
+            text="🔊 Sesli Okuma:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            text_color=COLORS["text_main"],
+        ).pack(side="left", padx=(0, 6))
+
+        self.btn_tts_play = ctk.CTkButton(
+            row,
+            text="▶ Başlat",
+            width=86,
+            height=26,
+            corner_radius=6,
+            fg_color=COLORS["sage_bg"],
+            hover_color=COLORS["sage_hover"],
+            text_color=COLORS["sage_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            command=self.toggle_read_aloud_play_pause,
+        )
+        self.btn_tts_play.pack(side="left", padx=2)
+
+        ctk.CTkButton(
+            row,
+            text="⏹ Durdur",
+            width=74,
+            height=26,
+            corner_radius=6,
+            fg_color=COLORS["rose_bg"],
+            hover_color=COLORS["rose_hover"],
+            text_color=COLORS["rose_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            command=self.stop_read_aloud,
+        ).pack(side="left", padx=2)
+
+        ctk.CTkButton(
+            row,
+            text="⏮",
+            width=30,
+            height=26,
+            corner_radius=6,
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            command=lambda: self.skip_read_aloud(-1),
+        ).pack(side="left", padx=2)
+
+        ctk.CTkButton(
+            row,
+            text="⏭",
+            width=30,
+            height=26,
+            corner_radius=6,
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            command=lambda: self.skip_read_aloud(1),
+        ).pack(side="left", padx=(2, 8))
+
+        ctk.CTkLabel(row, text="Hız:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"]).pack(side="left", padx=(0, 4))
+        self.cmb_tts_rate = ctk.CTkComboBox(
+            row,
+            values=["0.8x", "1.0x", "1.2x", "1.4x", "1.6x", "2.0x"],
+            width=70,
+            height=26,
+            state="readonly",
+            command=self._on_tts_rate_change,
+        )
+        self.cmb_tts_rate.set("1.0x")
+        self.cmb_tts_rate.pack(side="left", padx=(0, 8))
+
+        ctk.CTkLabel(row, text="Ses:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"]).pack(side="left", padx=(0, 4))
+        self.cmb_tts_voice = ctk.CTkComboBox(
+            row,
+            values=["Otomatik (Windows Türkçe)"],
+            width=180,
+            height=26,
+            state="readonly",
+            command=self._on_tts_voice_change,
+        )
+        self.cmb_tts_voice.set("Otomatik (Windows Türkçe)")
+        self.cmb_tts_voice.pack(side="left", padx=(0, 10))
+
+        self.lbl_tts_status = ctk.CTkLabel(
+            row,
+            text="Hazır",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["text_muted"],
+        )
+        self.lbl_tts_status.pack(side="left", fill="x", padx=4)
+
+        ctk.CTkButton(
+            row,
+            text="✕",
+            width=26,
+            height=26,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["rose_bg"],
+            text_color=COLORS["text_main"],
+            command=self.close_read_aloud_bar,
+        ).pack(side="right")
+
     def _build_find_bar(self):
         self.find_bar = FindBarWidget(
             self,
@@ -1676,8 +1963,12 @@ class ReaderToolbarMixin:
 
     def _sync_top_bars_visibility(self):
         """Sekmeli şerit üst çubuk, belge sekmeleri ve bağlamsal çubukların yerleşim sırasını yönetir."""
+        all_sub = (
+            self.tab_bar, self.sticky_bar, self.pen_bar, self.shape_bar,
+            self.measure_bar, self.tts_bar, self.find_bar,
+        )
         if self.is_fullscreen:
-            for bar in (self.ribbon_tabs_bar, self.toolbar, self.tab_bar, self.sticky_bar, self.pen_bar, self.shape_bar, self.find_bar):
+            for bar in (self.ribbon_tabs_bar, self.toolbar, *all_sub):
                 if bar.winfo_manager():
                     bar.pack_forget()
             return
@@ -1687,7 +1978,7 @@ class ReaderToolbarMixin:
         if not self.toolbar.winfo_manager():
             self.toolbar.pack(fill="x", side="top", before=self.paned_window)
 
-        for bar in (self.tab_bar, self.sticky_bar, self.pen_bar, self.shape_bar, self.find_bar):
+        for bar in all_sub:
             if bar.winfo_manager():
                 bar.pack_forget()
 
@@ -1700,6 +1991,11 @@ class ReaderToolbarMixin:
             self.shape_bar.pack(fill="x", side="top", before=self.paned_window)
         elif self.interaction_mode == "sticky":
             self.sticky_bar.pack(fill="x", side="top", before=self.paned_window)
+        elif self.interaction_mode == "measure":
+            self.measure_bar.pack(fill="x", side="top", before=self.paned_window)
+
+        if getattr(self, "_tts_bar_visible", False):
+            self.tts_bar.pack(fill="x", side="top", before=self.paned_window)
 
         if self._find_bar_visible:
             self.find_bar.pack(fill="x", side="top", before=self.paned_window)
@@ -1815,11 +2111,13 @@ class ReaderToolbarMixin:
         self._active_stroke = None
         self._active_shape = None
         self._active_crop_box = None
+        self._active_measure = None
         self._erasing_drag = False
         if hasattr(self, "canvas"):
             self.canvas.delete("active_ink_preview")
             self.canvas.delete("active_shape_preview")
             self.canvas.delete("active_crop_preview")
+            self.canvas.delete("active_measure_preview")
 
     def set_interaction_mode(self, mode: str):
         self.interaction_mode = mode
@@ -1856,6 +2154,10 @@ class ReaderToolbarMixin:
             self._style_action_btn(cbtn, cm == mode, inactive_fg="transparent")
         for fm, fbtn in getattr(self, "_form_tool_btns", {}).items():
             self._style_action_btn(fbtn, fm == mode, inactive_fg="transparent")
+        for mk, mbtn in getattr(self, "_measure_tool_btns", {}).items():
+            self._style_action_btn(mbtn, mode == "measure" and mk == self.measure_kind, inactive_fg="transparent")
+        for mk, mbtn in getattr(self, "_measure_bar_btns", {}).items():
+            self._style_action_btn(mbtn, mode == "measure" and mk == self.measure_kind, inactive_fg=COLORS["sand_bg"])
 
         if mode not in ("pen", "shape") and self.pen_eraser_mode:
             self.pen_eraser_mode = False
@@ -1867,6 +2169,14 @@ class ReaderToolbarMixin:
         if mode == "select":
             self.canvas.configure(cursor="xterm")
             self.status_label.configure(text="Metin Seç modu: Metin seçin, form alanı tıklayın veya kutu/imzayı taşıyıp boyutlandırın.")
+        elif mode == "measure":
+            self.canvas.configure(cursor="crosshair")
+            m_lbl = {"distance": "Mesafe", "perimeter": "Çevre", "area": "Alan"}.get(self.measure_kind, "Ölçüm")
+            tip = "Sürükleyin veya iki nokta tıklayın" if self.measure_kind == "distance" else "Noktaları tıklayın; bitirmek için çift tıklayın / Sağ tık"
+            self.status_label.configure(text=f"Ölçüm Modu ({m_lbl}, {self.measure_unit}): {tip} (ESC ile çık).")
+        elif mode == "table_crop":
+            self.canvas.configure(cursor="crosshair")
+            self.status_label.configure(text="Tablo Seç Modu: Excel/CSV'ye aktarmak istediğiniz tablo alanını sürükleyip seçin (ESC ile iptal).")
         elif mode == "form":
             self.canvas.configure(cursor="hand2")
             self.status_label.configure(text="Form Doldur Modu: Vurgulanan mavi kutulara tıklayıp form alanlarını doldurun (ESC ile çık).")

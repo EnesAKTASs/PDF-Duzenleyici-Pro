@@ -202,9 +202,11 @@ def extract_page_annotations(
                 })
 
             elif atype == pymupdf.PDF_ANNOT_FREE_TEXT:
+                subj = annot.info.get("subject", "")
+                if subj.startswith("PDFPRO_MEASURE_LABEL"):
+                    continue
                 meta = freetext_meta.get(annot.xref)
                 if not meta:
-                    subj = annot.info.get("subject", "")
                     if subj.startswith("PDFPRO_FT:"):
                         try:
                             meta = json.loads(subj[len("PDFPRO_FT:"):])
@@ -876,11 +878,26 @@ def upsert_freetext_annot(
 
 
 def delete_annot_by_xref(doc: pymupdf.Document, page_idx: int, xref: int):
-    """Sayfadaki belirtilen xref numaralı anotasyonu siler ve sayfayı yeniler."""
+    """Sayfadaki belirtilen xref numaralı anotasyonu (varsa bağlı ölçüm etiketini de) siler ve sayfayı yeniler."""
     with mutate_page(doc, page_idx) as page:
         annot = page.load_annot(xref)
+        companion_xref = None
+        try:
+            subj = annot.info.get("subject", "") or ""
+            if subj.startswith("PDFPRO_MEASURE:"):
+                meta = json.loads(subj[len("PDFPRO_MEASURE:"):])
+                companion_xref = meta.get("label_xref")
+        except Exception:
+            companion_xref = None
         page.delete_annot(annot)
         del annot
+        if isinstance(companion_xref, int) and companion_xref > 0:
+            try:
+                comp = page.load_annot(companion_xref)
+                page.delete_annot(comp)
+                del comp
+            except Exception:
+                pass
 
 
 def create_text_markup_annot(
@@ -1610,9 +1627,11 @@ def collect_page_annotation_items(
                     "text": text or "(Boş yapışkan not)",
                 })
             elif atype == pymupdf.PDF_ANNOT_FREE_TEXT:
+                subj = annot.info.get("subject", "")
+                if subj.startswith("PDFPRO_MEASURE_LABEL"):
+                    continue
                 meta = ft_cache.get(annot.xref)
                 if not meta:
-                    subj = annot.info.get("subject", "")
                     if subj.startswith("PDFPRO_FT:"):
                         try:
                             meta = json.loads(subj[len("PDFPRO_FT:"):])
@@ -1648,7 +1667,18 @@ def collect_page_annotation_items(
                     "text": excerpt or "(Metin parçası)",
                 })
             elif atype == pymupdf.PDF_ANNOT_INK:
-                ink_count += 1
+                subj = annot.info.get("subject", "") or ""
+                if subj.startswith("PDFPRO_MEASURE:"):
+                    m_txt = annot.info.get("content", "") or "Ölçüm"
+                    items.append({
+                        "page_idx": page_idx,
+                        "xref": annot.xref,
+                        "kind": "measure",
+                        "kind_label": "Ölçüm",
+                        "text": m_txt,
+                    })
+                else:
+                    ink_count += 1
             elif atype == pymupdf.PDF_ANNOT_STAMP:
                 st_label = annot.info.get("content", "") or "İmza / Damga"
                 items.append({

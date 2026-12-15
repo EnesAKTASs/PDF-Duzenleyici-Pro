@@ -90,7 +90,7 @@ class ReaderLayoutMixin:
             height=26,
             corner_radius=7,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
         )
@@ -124,16 +124,17 @@ class ReaderLayoutMixin:
         )
         self.lbl_toc_source.pack(fill="x", padx=6, pady=(0, 2))
 
-        toc_tree_wrap = tk.Frame(self.tab_toc, bg=COLORS["bg_surface"])
-        toc_tree_wrap.pack(fill="both", expand=True, padx=2, pady=(0, 2))
+        self._toc_tree_wrap = tk.Frame(self.tab_toc, bg=COLORS["bg_surface"])
+        self._toc_tree_wrap.pack(fill="both", expand=True, padx=2, pady=(0, 2))
+        toc_tree_wrap = self._toc_tree_wrap
 
         style = ttk.Style()
         style.configure(
             "Toc.Treeview",
             font=(FONT_FAMILY, 10),
             rowheight=25,
-            background="#FFFFFF",
-            fieldbackground="#FFFFFF",
+            background=COLORS["bg_surface"],
+            fieldbackground=COLORS["bg_surface"],
             foreground=COLORS["text_main"],
         )
         style.map(
@@ -144,6 +145,7 @@ class ReaderLayoutMixin:
         style.configure(
             "Toc.Treeview.Heading",
             font=(FONT_FAMILY, 9, "bold"),
+            background=COLORS["bg_card"],
             foreground=COLORS["text_muted"],
         )
 
@@ -259,7 +261,7 @@ class ReaderLayoutMixin:
             self.tab_r_pad,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_width=1,
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
@@ -345,8 +347,9 @@ class ReaderLayoutMixin:
             height=26,
             corner_radius=6,
             font=ctk.CTkFont(family=FONT_FAMILY, size=10),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
+            text_color=COLORS["text_main"],
         )
         self.entry_glossary_src.pack(side="left", fill="x", expand=True, padx=(0, 3))
         self.entry_glossary_tgt = ctk.CTkEntry(
@@ -355,8 +358,9 @@ class ReaderLayoutMixin:
             height=26,
             corner_radius=6,
             font=ctk.CTkFont(family=FONT_FAMILY, size=10),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
+            text_color=COLORS["text_main"],
         )
         self.entry_glossary_tgt.pack(side="left", fill="x", expand=True, padx=(0, 3))
         ctk.CTkButton(
@@ -757,7 +761,7 @@ class ReaderLayoutMixin:
             left_info,
             text="Design by EA and Antigravity",
             font=ctk.CTkFont(family=FONT_FAMILY, size=10, slant="italic"),
-            text_color="#B4A899",
+            text_color=COLORS["credit_text"],
         )
         self.lbl_credit.pack(side="right", padx=(8, 10))
 
@@ -785,7 +789,7 @@ class ReaderLayoutMixin:
             height=26,
             justify="center",
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
         )

@@ -655,6 +655,8 @@ class ReaderTranslationOcrMixin:
         self.ctx_menu.add_separator()
         self.ctx_menu.add_command(label="Sayfayı 90° Sağa Döndür", command=self.rotate_current_view)
         self.ctx_menu.add_command(label="Bu Sayfada Metin Tanı (Windows OCR)", command=lambda: self.run_reader_ocr(all_pages=False))
+        self.ctx_menu.add_command(label="🔊 Sesli Oku (Seçimden İtibaren)", command=lambda: self.open_read_aloud_bar(auto_start=True))
+        self.ctx_menu.add_command(label="📊 Sayfadaki Tabloyu Excel'e Aktar", command=self.open_table_export_dialog)
         self.ctx_menu.add_command(label="Tam Ekran (F11)", command=self.toggle_fullscreen)
         self.ctx_menu.add_separator()
         self.ctx_menu.add_command(label="↩ Bağlantıdan Geri Dön (Alt+Sol)", command=self._navigate_back_link)
@@ -914,6 +916,9 @@ class ReaderTranslationOcrMixin:
             messagebox.showerror("OCR Hatası", f"Windows yerleşik OCR çalıştırılamadı:\n{err_msg}")
 
     def _show_context_menu(self, event):
+        if self.interaction_mode == "measure" and getattr(self, "_active_measure", None) is not None:
+            self._finish_active_measure()
+            return
         state = "normal" if self.selected_text else "disabled"
         self.ctx_menu.entryconfigure(0, state=state)
         self.ctx_menu.entryconfigure(1, state=state)
@@ -1175,6 +1180,8 @@ class ReaderTranslationOcrMixin:
             else:
                 self.render_view()
                 self.canvas.yview_moveto(0)
+            if hasattr(self, "_schedule_session_save"):
+                self._schedule_session_save()
 
     def next_page(self):
         if self.doc is None:
@@ -1256,6 +1263,7 @@ class ReaderTranslationOcrMixin:
         self.bind("<F8>", lambda _e: self.toggle_right_panel())
         self.bind("<F11>", lambda _e: self.toggle_fullscreen())
         self.bind("<Escape>", self._on_escape_key)
+        self.bind("<Return>", self._on_global_return_key)
         self.bind("<Delete>", lambda _e: self.delete_selected_stamp() if not self._is_typing_in_input() else None)
         self.bind("<BackSpace>", lambda _e: self.delete_selected_stamp() if not self._is_typing_in_input() else None)
         self.bind("<Control-plus>", lambda _e: self.zoom_in())
@@ -1267,9 +1275,18 @@ class ReaderTranslationOcrMixin:
         self.canvas.bind("<Button-4>", lambda e: self._on_canvas_wheel(type("Ev", (), {"delta": 120, "state": getattr(e, "state", 0), "x": e.x, "y": e.y})()))
         self.canvas.bind("<Button-5>", lambda e: self._on_canvas_wheel(type("Ev", (), {"delta": -120, "state": getattr(e, "state", 0), "x": e.x, "y": e.y})()))
 
+    def _on_global_return_key(self, _event=None):
+        if self._is_typing_in_input():
+            return
+        if self.interaction_mode == "measure" and getattr(self, "_active_measure", None) is not None:
+            self._finish_active_measure()
+
     def _on_escape_key(self, _event=None):
         if getattr(self, "_file_menu_open", False):
             self.close_file_menu()
+        elif getattr(self, "_active_measure", None) is not None:
+            self._active_measure = None
+            self.canvas.delete("active_measure_preview")
         elif self._translation_popup is not None:
             self._close_translation_popup()
         elif self._inline_edit_popup is not None:
@@ -1461,3 +1478,204 @@ class ReaderTranslationOcrMixin:
             still_alive = False
         if not still_alive:
             launch_restart_or_installer(apply_kind, target_path, reopen_pdf_path=reopen_pdf)
+
+    # ======================== 14. WINDOWS YERLEŞİK SESLİ OKUMA (READ ALOUD) ========================
+    def _ensure_tts_engine(self) -> WindowsTTSEngine:
+        if getattr(self, "_tts_engine", None) is None:
+            self._tts_engine = get_tts_engine()
+        return self._tts_engine
+
+    def _populate_tts_voices_async(self):
+        eng = self._ensure_tts_engine()
+        self._tts_voice_map = getattr(self, "_tts_voice_map", {})
+
+        def _worker():
+            voices = eng.list_voices()
+            self._ui_dispatcher.post(self._on_tts_voices_loaded, voices)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_tts_voices_loaded(self, voices: list[dict]):
+        if not self.winfo_exists() or not hasattr(self, "cmb_tts_voice"):
+            return
+        if not voices:
+            return
+        labels: list[str] = []
+        vmap: dict[str, str] = {}
+        for v in voices:
+            lbl = f"{v['name']} ({v.get('lang', '')})"
+            labels.append(lbl)
+            vmap[lbl] = v["id"]
+        self._tts_voice_map = vmap
+        self.cmb_tts_voice.configure(values=labels)
+        cur = self.cmb_tts_voice.get()
+        if cur not in vmap and labels:
+            self.cmb_tts_voice.set(labels[0])
+            self._ensure_tts_engine().set_voice(vmap[labels[0]])
+
+    def open_read_aloud_bar(self, auto_start: bool = True):
+        if not getattr(self, "_tts_bar_visible", False):
+            self._tts_bar_visible = True
+            self._sync_top_bars_visibility()
+            self._populate_tts_voices_async()
+        if auto_start and self.doc is not None:
+            self.start_read_aloud(from_selection=bool(self._last_sel_spans))
+
+    def close_read_aloud_bar(self):
+        self.stop_read_aloud()
+        self._tts_bar_visible = False
+        self._sync_top_bars_visibility()
+
+    def _selected_tts_rate(self) -> float:
+        raw = self.cmb_tts_rate.get() if hasattr(self, "cmb_tts_rate") else "1.0x"
+        try:
+            return float(str(raw).lower().replace("x", "").strip())
+        except Exception:
+            return 1.0
+
+    def _selected_tts_voice_id(self) -> str:
+        lbl = self.cmb_tts_voice.get() if hasattr(self, "cmb_tts_voice") else ""
+        return getattr(self, "_tts_voice_map", {}).get(lbl, "")
+
+    def _on_tts_rate_change(self, _val=None):
+        rate = self._selected_tts_rate()
+        if getattr(self, "_tts_engine", None) is not None:
+            self._tts_engine.set_rate(rate)
+        self.status_label.configure(text=f"Sesli okuma hızı: {rate:.1f}x")
+
+    def _on_tts_voice_change(self, _val=None):
+        vid = self._selected_tts_voice_id()
+        if getattr(self, "_tts_engine", None) is not None and vid:
+            self._tts_engine.set_voice(vid)
+
+    def _build_tts_queue(self, from_selection: bool = True) -> list[dict]:
+        if self.doc is None or self.total_pages <= 0:
+            return []
+        start_page = max(0, min(self.current_page, self.total_pages - 1))
+        start_char = 0
+        if from_selection and self._last_sel_spans:
+            start_page, lo0, _hi0 = self._last_sel_spans[0]
+            start_char = max(0, int(lo0))
+
+        queue: list[dict] = []
+        end_page = min(self.total_pages, start_page + 25)
+        for p_idx in range(start_page, end_page):
+            pg = self.doc[p_idx]
+            try:
+                raw_chars, _lines = self._get_cached_raw_text(p_idx, pg)
+            finally:
+                del pg
+            if not raw_chars:
+                continue
+            lo_filter = start_char if p_idx == start_page else 0
+            sents = split_page_sentences(raw_chars, start_lo=lo_filter)
+            for s_i, s in enumerate(sents, start=1):
+                queue.append({
+                    "page_idx": p_idx,
+                    "lo": s["lo"],
+                    "hi": s["hi"],
+                    "text": s["text"],
+                    "sent_num": s_i,
+                    "page_total": len(sents),
+                })
+        return queue
+
+    def start_read_aloud(self, from_selection: bool = True):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce sesli okutmak istediğiniz PDF belgesini açın.")
+            return
+        if not self._tts_bar_visible:
+            self._tts_bar_visible = True
+            self._sync_top_bars_visibility()
+        queue = self._build_tts_queue(from_selection=from_selection)
+        if not queue:
+            self.lbl_tts_status.configure(text="Okunacak metin katmanı bulunamadı (taranmış sayfa için OCR uygulayın).")
+            self.status_label.configure(text="Sesli okuma: Bu sayfalarda metin bulunamadı.")
+            return
+
+        self._tts_items = queue
+        self._tts_cur_idx = 0
+        eng = self._ensure_tts_engine()
+        if hasattr(self, "btn_tts_play"):
+            self.btn_tts_play.configure(text="⏸ Duraklat")
+
+        eng.speak_queue(
+            queue,
+            voice_id=self._selected_tts_voice_id(),
+            rate=self._selected_tts_rate(),
+            on_item=lambda idx, item: self._ui_dispatcher.post(self._on_tts_sentence_progress, idx, item),
+            on_done=lambda: self._ui_dispatcher.post(self._on_tts_finished),
+            on_error=lambda err: self._ui_dispatcher.post(self._on_tts_error, err),
+        )
+
+    def toggle_read_aloud_play_pause(self):
+        eng = getattr(self, "_tts_engine", None)
+        if eng is None or not eng.is_playing:
+            self.start_read_aloud(from_selection=bool(self._last_sel_spans))
+            return
+        if eng.is_paused:
+            eng.resume()
+            self.btn_tts_play.configure(text="⏸ Duraklat")
+            self.lbl_tts_status.configure(text="▶ Okuma sürdürülüyor...")
+        else:
+            eng.pause()
+            self.btn_tts_play.configure(text="▶ Devam Et")
+            self.lbl_tts_status.configure(text="⏸ Duraklatıldı")
+
+    def skip_read_aloud(self, delta: int):
+        eng = getattr(self, "_tts_engine", None)
+        if eng is not None and eng.is_playing:
+            eng.skip_delta(delta)
+
+    def stop_read_aloud(self):
+        if getattr(self, "_tts_engine", None) is not None:
+            self._tts_engine.stop()
+        if hasattr(self, "canvas"):
+            self.canvas.delete("tts_highlight")
+        if hasattr(self, "btn_tts_play"):
+            self.btn_tts_play.configure(text="▶ Başlat")
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(text="Durduruldu")
+
+    def _on_tts_sentence_progress(self, idx: int, item: dict):
+        if not self.winfo_exists() or self.doc is None:
+            return
+        self._tts_cur_idx = idx
+        p_idx = int(item["page_idx"])
+        if self._get_rendered_page_by_id(p_idx) is None:
+            self.go_to_page(p_idx)
+        p_entry = self._get_rendered_page_by_id(p_idx)
+        self.canvas.delete("tts_highlight")
+        if p_entry is not None:
+            chars = p_entry.get("chars") or []
+            if chars:
+                lo = max(0, min(item["lo"], len(chars) - 1))
+                hi = max(lo, min(item["hi"], len(chars) - 1))
+                rects = build_line_selection_rects(chars, lo, hi)
+                for rx0, ry0, rx1, ry1 in rects:
+                    self.canvas.create_rectangle(
+                        rx0 - 2, ry0 - 1, rx1 + 2, ry1 + 1,
+                        outline="#D97706", fill="#FDE68A", stipple="gray25", width=1.6, tags="tts_highlight",
+                    )
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(
+                text=f"Sayfa {p_idx + 1} • Cümle {item['sent_num']}/{item['page_total']} okunuyor"
+            )
+
+    def _on_tts_finished(self):
+        if not self.winfo_exists():
+            return
+        self.canvas.delete("tts_highlight")
+        if hasattr(self, "btn_tts_play"):
+            self.btn_tts_play.configure(text="▶ Başlat")
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(text="✓ Okuma tamamlandı")
+
+    def _on_tts_error(self, err_msg: str):
+        if not self.winfo_exists():
+            return
+        self.canvas.delete("tts_highlight")
+        if hasattr(self, "btn_tts_play"):
+            self.btn_tts_play.configure(text="▶ Başlat")
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(text=f"⚠ Ses hatası: {err_msg[:60]}")

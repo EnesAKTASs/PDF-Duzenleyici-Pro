@@ -154,5 +154,9 @@ if __name__ == "__main__":
                 sys.exit(0)
         except Exception:
             pass
-    app = SumatraPDFReaderApp(initial_pdf=cli_pdf, enable_single_instance=not allow_multi)
+    app = SumatraPDFReaderApp(
+        initial_pdf=cli_pdf,
+        enable_single_instance=not allow_multi,
+        restore_session=(cli_pdf is None),
+    )
     app.mainloop()

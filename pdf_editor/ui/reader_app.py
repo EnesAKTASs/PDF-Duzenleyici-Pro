@@ -22,16 +22,44 @@ class SumatraPDFReaderApp(
 ):
     """Ana PDF okuyucu, metin seçici ve anotasyon düzenleyici penceresi."""
 
-    def __init__(self, initial_pdf: str | None = None, enable_single_instance: bool = False):
+    def __init__(
+        self,
+        initial_pdf: str | None = None,
+        enable_single_instance: bool = False,
+        restore_session: bool = False,
+    ):
         if sys.platform == "win32":
             try:
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PDFDuzenleyiciPro.Reader.2")
             except Exception:
                 pass
+
+        self._recent_state_path = os.path.join(DEFAULT_CONFIG_DIR, "recent_state.json")
+        self._session_mgr = ReadingSessionManager(state_path=self._recent_state_path)
+        self._restore_ws_data: dict | None = None
+        init_ui_theme = "cream"
+        if restore_session:
+            ws = self._session_mgr.load_workspace_session()
+            self._restore_ws_data = ws
+            cand_th = ws.get("app_theme")
+            if cand_th in UI_THEMES:
+                init_ui_theme = cand_th
+
+        apply_ui_palette(init_ui_theme)
+        ctk.set_appearance_mode(UI_THEMES[init_ui_theme]["ctk_mode"])
+
         super().__init__()
 
+        self.app_ui_theme: str = init_ui_theme
         self.title(f"PDF Düzenleyici Pro v{APP_VERSION}")
         self.geometry("1280x900")
+        if restore_session and isinstance(self._restore_ws_data, dict):
+            geom = str(self._restore_ws_data.get("window_geometry") or "").strip()
+            if "x" in geom:
+                try:
+                    self.geometry(geom)
+                except Exception:
+                    pass
         self.minsize(680, 540)
         self.configure(fg_color=COLORS["bg_main"])
         self._apply_window_icon()
@@ -47,7 +75,7 @@ class SumatraPDFReaderApp(
         self.zoom_level: float = 1.0
         self.fit_mode: str | None = "page"
         self.view_mode: str = "single"
-        self.reading_theme: str = "normal"
+        self.reading_theme: str = UI_THEMES[self.app_ui_theme]["reading_theme"]
         self.is_fullscreen: bool = False
         self.has_unsaved_annots: bool = False
         self._pre_fs_left: bool = False
@@ -89,6 +117,11 @@ class SumatraPDFReaderApp(
         self.shape_dashed: bool = False
         self.shape_filled: bool = False
         self._active_shape: dict | None = None
+        self.measure_kind: str = "distance"
+        self.measure_unit: str = "cm"
+        self.measure_scale: float = 1.0
+        self._active_measure: dict | None = None
+        self._measure_tool_btns: dict[str, ctk.CTkButton] = {}
         self._erasing_drag: bool = False
         self._ink_undo_stack: list[tuple[int, int]] = []
         self._cmd_history = DocumentCommandHistory()
@@ -111,8 +144,7 @@ class SumatraPDFReaderApp(
         self._active_left_thumb_idx: int | None = None
         self._toc_gen: int = 0
         self._fallback_unsaved_tmp: str | None = None
-        self._recent_state_path = os.path.join(DEFAULT_CONFIG_DIR, "recent_state.json")
-        self._session_mgr = ReadingSessionManager(state_path=self._recent_state_path)
+        self._session_save_job: str | None = None
         self._single_instance_server: SingleInstanceServer | None = None
         self._ui_dispatcher = UiDispatcher(self)
 
@@ -201,6 +233,11 @@ class SumatraPDFReaderApp(
         self._slider_job: str | None = None
         self._last_canvas_size: tuple[int, int] | None = None
 
+        self._tts_engine: WindowsTTSEngine | None = None
+        self._tts_bar_visible: bool = False
+        self._tts_highlight_spans: list[tuple[int, int, int]] = []
+        self._tts_items: list[dict] = []
+        self._tts_cur_idx: int = 0
         self.tools_window = None
 
         self._build_top_toolbar()
@@ -208,6 +245,8 @@ class SumatraPDFReaderApp(
         self._build_sticky_bar()
         self._build_pen_bar()
         self._build_shape_bar()
+        self._build_measure_bar()
+        self._build_tts_bar()
         self._build_find_bar()
         self._build_main_split_layout()
         self._build_bottom_status_bar()
@@ -215,6 +254,7 @@ class SumatraPDFReaderApp(
         self._build_context_menu()
         self._bind_shortcuts()
         self._sync_sidebar_toggle_buttons()
+        self._sync_reading_theme_buttons()
 
         self.protocol("WM_DELETE_WINDOW", self._on_app_close)
         if sys.platform == "win32":
@@ -223,6 +263,8 @@ class SumatraPDFReaderApp(
         self.after(2200, self._silent_check_updates_on_startup)
         if initial_pdf and os.path.isfile(initial_pdf):
             self.after(70, lambda p=initial_pdf: self.load_pdf(p))
+        elif restore_session:
+            self.after(90, self._restore_workspace_tabs_on_startup)
         if enable_single_instance:
             self._start_single_instance_server()
 
@@ -243,6 +285,13 @@ class SumatraPDFReaderApp(
             if self.state() == "iconic":
                 self.deiconify()
             self.lift()
+            if sys.platform == "win32":
+                try:
+                    hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
+                    ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
             self.attributes("-topmost", True)
             self.focus_force()
             self.after(60, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)

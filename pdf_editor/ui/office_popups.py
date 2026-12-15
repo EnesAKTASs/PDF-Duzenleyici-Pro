@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
 from pdf_editor.config.theme import COLORS, FONT_FAMILY, OFFICE_STAMP_PRESETS
 from pdf_editor.core.annotations import render_text_stamp_rgba
 from pdf_editor.core.signatures import SignatureStore, crop_rgba_tight, remove_paper_background_rgba
+from pdf_editor.core.table_export import (
+    export_tables_to_csv,
+    export_tables_to_xlsx,
+    extract_tables_from_document,
+    tables_to_tsv,
+)
 
 
 class SignaturePadDialog(ctk.CTkToplevel):
@@ -691,3 +697,430 @@ class SnapshotToastPopup(ctk.CTkFrame):
 
         self.place(relx=0.5, y=102, anchor="n")
         self.lift()
+
+
+class HeaderFooterDialog(ctk.CTkToplevel):
+    """Üstbilgi, altbilgi ve dinamik sayfa numarası ekleme ayar penceresi."""
+
+    def __init__(self, master, total_pages: int, doc_title: str, on_apply):
+        super().__init__(master)
+        self.total_pages = max(1, int(total_pages))
+        self.doc_title = doc_title or "Belge.pdf"
+        self._on_apply = on_apply
+        self._color_hex = "#334155"
+        self._active_entry: ctk.CTkEntry | None = None
+
+        self.title("Üstbilgi, Altbilgi ve Sayfa Numarası Ekle")
+        self.geometry("620x520")
+        self.resizable(False, False)
+        self.configure(fg_color=COLORS["bg_main"])
+        if master is not None:
+            try:
+                self.transient(master)
+            except Exception:
+                pass
+
+        self._build_ui()
+        self.lift()
+        self.focus_force()
+
+    def _build_ui(self):
+        hdr = ctk.CTkFrame(self, fg_color="transparent")
+        hdr.pack(fill="x", padx=18, pady=(12, 6))
+        ctk.CTkLabel(
+            hdr,
+            text="Üstbilgi / Altbilgi & Sayfa Numarası",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=15, weight="bold"),
+            text_color=COLORS["text_main"],
+        ).pack(side="left")
+
+        # Hazır Şablonlar + Değişkenler
+        pre = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=9, border_width=1, border_color=COLORS["border"])
+        pre.pack(fill="x", padx=18, pady=(0, 8))
+        ctk.CTkLabel(pre, text="Hızlı Şablonlar:", font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), text_color=COLORS["text_main"]).pack(side="left", padx=(10, 6), pady=7)
+        for p_lbl, fn in (
+            ("Sayfa 1 / N (Alt Orta)", lambda: self._apply_preset("", "", "", "", "Sayfa {page} / {total}", "")),
+            ("Sadece No (Alt Sağ)", lambda: self._apply_preset("", "", "", "", "", "{page}")),
+            ("Kurumsal Başlık + Tarih", lambda: self._apply_preset("{title}", "", "{date}", "", "Sayfa {page} / {total}", "")),
+        ):
+            ctk.CTkButton(
+                pre,
+                text=p_lbl,
+                height=26,
+                corner_radius=6,
+                fg_color=COLORS["sand_bg"],
+                hover_color=COLORS["sand_hover"],
+                text_color=COLORS["sand_text"],
+                font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+                command=fn,
+            ).pack(side="left", padx=3, pady=7)
+
+        # 6 Slot (Sol / Orta / Sağ)
+        slots_card = ctk.CTkFrame(self, fg_color=COLORS["bg_surface"], corner_radius=10, border_width=1, border_color=COLORS["border"])
+        slots_card.pack(fill="x", padx=18, pady=(0, 8))
+        slots_card.grid_columnconfigure((0, 1, 2), weight=1)
+
+        ctk.CTkLabel(slots_card, text="Üstbilgi (Üst Sol / Üst Orta / Üst Sağ):", font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), text_color=COLORS["text_main"]).grid(row=0, column=0, columnspan=3, sticky="w", padx=10, pady=(8, 4))
+        self.ent_hl = self._make_slot_entry(slots_card, "Üst Sol", 1, 0)
+        self.ent_hc = self._make_slot_entry(slots_card, "Üst Orta", 1, 1)
+        self.ent_hr = self._make_slot_entry(slots_card, "Üst Sağ", 1, 2)
+
+        ctk.CTkLabel(slots_card, text="Altbilgi (Alt Sol / Alt Orta / Alt Sağ):", font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), text_color=COLORS["text_main"]).grid(row=2, column=0, columnspan=3, sticky="w", padx=10, pady=(8, 4))
+        self.ent_fl = self._make_slot_entry(slots_card, "Alt Sol", 3, 0)
+        self.ent_fc = self._make_slot_entry(slots_card, "Alt Orta", 3, 1, default="Sayfa {page} / {total}")
+        self.ent_fr = self._make_slot_entry(slots_card, "Alt Sağ", 3, 2)
+        self._active_entry = self.ent_fc
+
+        tok_row = ctk.CTkFrame(slots_card, fg_color="transparent")
+        tok_row.grid(row=4, column=0, columnspan=3, sticky="ew", padx=10, pady=(6, 8))
+        ctk.CTkLabel(tok_row, text="Odaklanan kutuya ekle:", font=ctk.CTkFont(family=FONT_FAMILY, size=10), text_color=COLORS["text_muted"]).pack(side="left", padx=(0, 6))
+        for tok, tip in (("{page}", "Sayfa No"), ("{total}", "Toplam Sayfa"), ("{date}", "Bugün"), ("{title}", "Belge Adı")):
+            ctk.CTkButton(
+                tok_row,
+                text=f"+ {tip}",
+                height=24,
+                width=74,
+                corner_radius=5,
+                fg_color="#EEF2FF",
+                hover_color="#E0E7FF",
+                text_color="#3730A3",
+                font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+                command=lambda t=tok: self._insert_token(t),
+            ).pack(side="left", padx=2)
+
+        # Görünüm & Sayfa Ayarları
+        opt = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=10, border_width=1, border_color=COLORS["border"])
+        opt.pack(fill="x", padx=18, pady=(0, 8))
+
+        r1 = ctk.CTkFrame(opt, fg_color="transparent")
+        r1.pack(fill="x", padx=10, pady=(8, 4))
+        ctk.CTkLabel(r1, text="Başlangıç No:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_main"]).pack(side="left")
+        self.ent_start = ctk.CTkEntry(r1, width=48, height=28, justify="center")
+        self.ent_start.insert(0, "1")
+        self.ent_start.pack(side="left", padx=(4, 12))
+
+        ctk.CTkLabel(r1, text="Yazı Boyutu:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_main"]).pack(side="left")
+        self.ent_size = ctk.CTkEntry(r1, width=48, height=28, justify="center")
+        self.ent_size.insert(0, "10")
+        self.ent_size.pack(side="left", padx=(4, 12))
+
+        ctk.CTkLabel(r1, text="Kenar (pt):", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_main"]).pack(side="left")
+        self.ent_margin = ctk.CTkEntry(r1, width=48, height=28, justify="center")
+        self.ent_margin.insert(0, "24")
+        self.ent_margin.pack(side="left", padx=(4, 12))
+
+        ctk.CTkLabel(r1, text="Renk:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_main"]).pack(side="left", padx=(4, 4))
+        for hx in ("#334155", "#0F172A", "#1E3A8A", "#991B1B"):
+            ctk.CTkButton(
+                r1, text="", width=20, height=20, corner_radius=10, fg_color=hx, hover_color=hx,
+                command=lambda c=hx: setattr(self, "_color_hex", c),
+            ).pack(side="left", padx=2)
+
+        r2 = ctk.CTkFrame(opt, fg_color="transparent")
+        r2.pack(fill="x", padx=10, pady=(4, 8))
+        ctk.CTkLabel(r2, text=f"Sayfa Aralığı (1–{self.total_pages}, boş=Tümü):", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_main"]).pack(side="left")
+        self.ent_range = ctk.CTkEntry(r2, width=110, height=28, placeholder_text="Örn: 1-5, 8")
+        self.ent_range.pack(side="left", padx=(6, 12))
+
+        self.skip_first_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            r2,
+            text="İlk sayfayı atla (Kapak)",
+            variable=self.skip_first_var,
+            checkbox_width=18,
+            checkbox_height=18,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS["text_main"],
+        ).pack(side="left")
+
+        btm = ctk.CTkFrame(self, fg_color="transparent")
+        btm.pack(fill="x", padx=18, pady=(6, 12))
+        ctk.CTkButton(
+            btm, text="Vazgeç", width=90, height=34, corner_radius=8,
+            fg_color=COLORS["sand_bg"], hover_color=COLORS["sand_hover"], text_color=COLORS["sand_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self.destroy,
+        ).pack(side="left")
+        ctk.CTkButton(
+            btm, text="✓ Sayfalara Uygula", width=165, height=34, corner_radius=8,
+            fg_color=COLORS["sage_bg"], hover_color=COLORS["sage_hover"], text_color=COLORS["sage_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self._submit,
+        ).pack(side="right")
+
+    def _make_slot_entry(self, parent, placeholder: str, r: int, c: int, default: str = "") -> ctk.CTkEntry:
+        ent = ctk.CTkEntry(parent, height=30, placeholder_text=placeholder, font=ctk.CTkFont(family=FONT_FAMILY, size=11))
+        ent.grid(row=r, column=c, sticky="ew", padx=6, pady=2)
+        if default:
+            ent.insert(0, default)
+        ent.bind("<FocusIn>", lambda _e, w=ent: setattr(self, "_active_entry", w))
+        return ent
+
+    def _apply_preset(self, hl: str, hc: str, hr: str, fl: str, fc: str, fr: str):
+        for ent, val in (
+            (self.ent_hl, hl), (self.ent_hc, hc), (self.ent_hr, hr),
+            (self.ent_fl, fl), (self.ent_fc, fc), (self.ent_fr, fr),
+        ):
+            ent.delete(0, "end")
+            if val:
+                ent.insert(0, val)
+
+    def _insert_token(self, tok: str):
+        tgt = self._active_entry or self.ent_fc
+        try:
+            tgt.insert("insert", tok)
+        except Exception:
+            tgt.insert("end", tok)
+
+    def _submit(self):
+        try:
+            start_n = int(self.ent_start.get().strip() or "1")
+            f_sz = float(self.ent_size.get().strip() or "10")
+            margin = float(self.ent_margin.get().strip() or "24")
+        except ValueError:
+            messagebox.showerror("Hatalı Değer", "Başlangıç numarası, yazı boyutu ve kenar boşluğu sayı olmalıdır.", parent=self)
+            return
+
+        payload = {
+            "header_left": self.ent_hl.get().strip(),
+            "header_center": self.ent_hc.get().strip(),
+            "header_right": self.ent_hr.get().strip(),
+            "footer_left": self.ent_fl.get().strip(),
+            "footer_center": self.ent_fc.get().strip(),
+            "footer_right": self.ent_fr.get().strip(),
+            "start_number": start_n,
+            "font_size": f_sz,
+            "margin_pt": margin,
+            "color_hex": self._color_hex,
+            "skip_first_page": bool(self.skip_first_var.get()),
+            "page_range": self.ent_range.get().strip(),
+        }
+        if not any(payload[k] for k in ("header_left", "header_center", "header_right", "footer_left", "footer_center", "footer_right")):
+            messagebox.showwarning("Eksik Bilgi", "Lütfen en az bir üstbilgi veya altbilgi kutusu doldurun.", parent=self)
+            return
+        self._on_apply(payload)
+        self.destroy()
+
+
+class TableExportDialog(ctk.CTkToplevel):
+    """PDF'ten algılanan tabloları önizleyip Excel (.xlsx), CSV ve Panoya aktarma penceresi."""
+
+    def __init__(self, master, doc, doc_path: str, tables: list[dict], on_start_crop_mode):
+        super().__init__(master)
+        self.doc = doc
+        self.doc_path = doc_path
+        self.tables: list[dict] = list(tables)
+        self._on_start_crop = on_start_crop_mode
+        self._cur_idx = 0
+
+        self.title("PDF Tablosundan Excel / CSV Çıkar")
+        self.geometry("760x540")
+        self.minsize(640, 440)
+        self.configure(fg_color=COLORS["bg_main"])
+        if master is not None:
+            try:
+                self.transient(master)
+            except Exception:
+                pass
+
+        self._build_ui()
+        self._refresh_table_list()
+        self.lift()
+        self.focus_force()
+
+    def _build_ui(self):
+        top = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=10, border_width=1, border_color=COLORS["border"])
+        top.pack(fill="x", padx=14, pady=(12, 8))
+
+        self.lbl_summary = ctk.CTkLabel(
+            top,
+            text="",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
+            text_color=COLORS["text_main"],
+        )
+        self.lbl_summary.pack(side="left", padx=12, pady=8)
+
+        ctk.CTkButton(
+            top,
+            text="📐 Sayfadan Tablo Alanı Seç",
+            height=28,
+            corner_radius=7,
+            fg_color=COLORS["peach_bg"],
+            hover_color=COLORS["peach_hover"],
+            text_color=COLORS["peach_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            command=self._choose_region_on_page,
+        ).pack(side="right", padx=(4, 10), pady=8)
+
+        ctk.CTkButton(
+            top,
+            text="🔍 Tüm Belgeyi Tara",
+            height=28,
+            corner_radius=7,
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            text_color=COLORS["sand_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            command=self._scan_all_pages,
+        ).pack(side="right", padx=4, pady=8)
+
+        sel_row = ctk.CTkFrame(self, fg_color="transparent")
+        sel_row.pack(fill="x", padx=14, pady=(0, 6))
+        ctk.CTkLabel(sel_row, text="Önizlenen Tablo:", font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), text_color=COLORS["text_main"]).pack(side="left", padx=(0, 8))
+        self.cmb_table = ctk.CTkComboBox(
+            sel_row,
+            values=["Tablo Yok"],
+            command=self._on_pick_table,
+            width=320,
+            height=28,
+            state="readonly",
+        )
+        self.cmb_table.pack(side="left")
+
+        self.tree_wrap = ctk.CTkFrame(self, fg_color=COLORS["bg_surface"], corner_radius=9, border_width=1, border_color=COLORS["border"])
+        self.tree_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        self.tree = ttk.Treeview(self.tree_wrap, show="headings")
+        ys = ttk.Scrollbar(self.tree_wrap, orient="vertical", command=self.tree.yview)
+        xs = ttk.Scrollbar(self.tree_wrap, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        ys.pack(side="right", fill="y", padx=(0, 3), pady=3)
+        xs.pack(side="bottom", fill="x", padx=3, pady=(0, 3))
+        self.tree.pack(fill="both", expand=True, padx=(4, 0), pady=(4, 0))
+
+        btm = ctk.CTkFrame(self, fg_color="transparent")
+        btm.pack(fill="x", padx=14, pady=(0, 12))
+        ctk.CTkButton(
+            btm, text="Kapat", width=80, height=34, corner_radius=8,
+            fg_color=COLORS["sand_bg"], hover_color=COLORS["sand_hover"], text_color=COLORS["sand_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self.destroy,
+        ).pack(side="left")
+
+        self.btn_xlsx = ctk.CTkButton(
+            btm, text="📊 Excel Kaydet (.xlsx)", width=175, height=34, corner_radius=8,
+            fg_color=COLORS["sage_bg"], hover_color=COLORS["sage_hover"], text_color=COLORS["sage_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self.save_xlsx_dialog,
+        )
+        self.btn_xlsx.pack(side="right", padx=(6, 0))
+
+        self.btn_csv = ctk.CTkButton(
+            btm, text="📄 CSV Kaydet (.csv)", width=148, height=34, corner_radius=8,
+            fg_color="#EEF2FF", hover_color="#E0E7FF", text_color="#3730A3",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self.save_csv_dialog,
+        )
+        self.btn_csv.pack(side="right", padx=6)
+
+        self.btn_clip = ctk.CTkButton(
+            btm, text="📋 Panoya Kopyala (Excel)", width=180, height=34, corner_radius=8,
+            fg_color=COLORS["peach_bg"], hover_color=COLORS["peach_hover"], text_color=COLORS["peach_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            command=self.copy_to_clipboard,
+        )
+        self.btn_clip.pack(side="right")
+
+    def _choose_region_on_page(self):
+        self.destroy()
+        self._on_start_crop()
+
+    def _scan_all_pages(self):
+        if self.doc is None:
+            return
+        found = extract_tables_from_document(self.doc)
+        self.tables = found
+        self._cur_idx = 0
+        self._refresh_table_list()
+
+    def _refresh_table_list(self):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        if not self.tables:
+            self.lbl_summary.configure(text="⚠ Tablo algılanmadı — 'Sayfadan Tablo Alanı Seç' ile bölge çizin.")
+            self.cmb_table.configure(values=["Tablo Bulunamadı"])
+            self.cmb_table.set("Tablo Bulunamadı")
+            self.tree["columns"] = ()
+            for b in (self.btn_xlsx, self.btn_csv, self.btn_clip):
+                b.configure(state="disabled")
+            return
+
+        self.lbl_summary.configure(text=f"✓ {len(self.tables)} tablo çıkarıldı")
+        labels = [f"{t.get('title', f'Tablo {i+1}')} ({t['row_count']}×{t['col_count']})" for i, t in enumerate(self.tables)]
+        self.cmb_table.configure(values=labels)
+        self._cur_idx = min(self._cur_idx, len(self.tables) - 1)
+        self.cmb_table.set(labels[self._cur_idx])
+        for b in (self.btn_xlsx, self.btn_csv, self.btn_clip):
+            b.configure(state="normal")
+        self._render_preview(self.tables[self._cur_idx])
+
+    def _on_pick_table(self, choice: str):
+        vals = list(self.cmb_table.cget("values") or ())
+        if choice in vals:
+            self._cur_idx = vals.index(choice)
+            self._render_preview(self.tables[self._cur_idx])
+
+    def _render_preview(self, tbl: dict):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        rows = tbl.get("rows") or []
+        if not rows:
+            self.tree["columns"] = ()
+            return
+        max_c = max(len(r) for r in rows)
+        col_ids = [f"c{i}" for i in range(max_c)]
+        self.tree["columns"] = col_ids
+        headers = rows[0] if rows else []
+        for i, cid in enumerate(col_ids):
+            h_txt = (headers[i] if i < len(headers) and headers[i] else f"Sütun {i + 1}")[:28]
+            self.tree.heading(cid, text=h_txt)
+            self.tree.column(cid, width=120, minwidth=60, stretch=True)
+        start_r = 1 if len(rows) > 1 else 0
+        for row in rows[start_r:]:
+            padded = [row[i] if i < len(row) else "" for i in range(max_c)]
+            self.tree.insert("", "end", values=padded)
+
+    def copy_to_clipboard(self):
+        if not self.tables:
+            return
+        tsv = tables_to_tsv(self.tables)
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(tsv)
+            self.lbl_summary.configure(text="✓ Panoya kopyalandı — Excel'e Ctrl+V ile yapıştırabilirsiniz!")
+        except Exception as err:
+            messagebox.showerror("Pano Hatası", str(err), parent=self)
+
+    def save_xlsx_dialog(self):
+        if not self.tables:
+            return
+        base = os.path.splitext(os.path.basename(self.doc_path or "Tablolar"))[0]
+        out_p = filedialog.asksaveasfilename(
+            title="Excel Dosyası Olarak Kaydet (.xlsx)",
+            defaultextension=".xlsx",
+            initialdir=os.path.dirname(self.doc_path) if self.doc_path else os.path.expanduser("~"),
+            initialfile=f"{base}_tablo.xlsx",
+            filetypes=[("Excel Çalışma Kitabı", "*.xlsx")],
+            parent=self,
+        )
+        if not out_p:
+            return
+        export_tables_to_xlsx(self.tables, out_p)
+        messagebox.showinfo("Excel Kaydedildi", f"{len(self.tables)} tablo başarıyla aktarıldı:\n{out_p}", parent=self)
+
+    def save_csv_dialog(self):
+        if not self.tables:
+            return
+        base = os.path.splitext(os.path.basename(self.doc_path or "Tablolar"))[0]
+        out_p = filedialog.asksaveasfilename(
+            title="CSV Dosyası Olarak Kaydet (.csv)",
+            defaultextension=".csv",
+            initialdir=os.path.dirname(self.doc_path) if self.doc_path else os.path.expanduser("~"),
+            initialfile=f"{base}_tablo.csv",
+            filetypes=[("CSV Dosyası", "*.csv")],
+            parent=self,
+        )
+        if not out_p:
+            return
+        export_tables_to_csv(self.tables, out_p)
+        messagebox.showinfo("CSV Kaydedildi", f"{len(self.tables)} tablo CSV olarak kaydedildi:\n{out_p}", parent=self)
+

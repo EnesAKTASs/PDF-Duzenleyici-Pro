@@ -1,12 +1,25 @@
 {
-  "version": "3.1.1",
+  "version": "3.2.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-15 19:03 UTC",
-  "notes": "v3.1.1: Uygulama ici Guncelleme Merkezi penceresine tum surumleri gosteren Surum Gecmisi sekmesi, update_manifest.json uzak release_history destegi ve GitHub uzerinde README.md / CHANGELOG.md surum gunlugu eklendi.",
+  "published_at": "2026-12-15 19:42 UTC",
+  "notes": "v3.2.0: PDF tablosundan tek tıkla Excel (.xlsx)/.CSV çıkarma; Üstbilgi/Altbilgi & Sayfa Numarası ekleme; Windows yerleşik Sesli Okuma (TTS); Mesafe/Çevre/Alan ölçüm araçları; Tam Koyu ve Tam Beyaz temalar; Tek Örnek pencere öne getirme ve çoklu sekme/kaydırma konumu hatırlama",
   "patch_url": "guncelleme_paketi.zip",
-  "patch_sha256": "1722dcdd5b5d81f65bb60496fedf578e5e22ea45cef2091b3f2dec550494f4c2",
-  "patch_size": 359088,
+  "patch_sha256": "d1c36d5f030f80cae537d1df8ba651b8217b994ed719f79e639fcb69d23c0b1a",
+  "patch_size": 391781,
   "release_history": [
+    {
+      "version": "3.2.0",
+      "date": "2026-12-15",
+      "title": "Üretkenlik & Erişilebilirlik Gücü (Tablo → Excel, Üst/Altbilgi, Sesli Okuma, Ölçüm, Tam Koyu/Beyaz Tema)",
+      "highlights": [
+        "PDF Tablosundan Tek Tıkla Excel / CSV Çıkarma: Çizgili ve çizgisiz tabloları otomatik algılama veya fareyle tablo bölgesi seçme; harici kütüphane gerektirmeyen biçimli OpenXML (.xlsx), Türkçe uyumlu UTF-8-BOM (.csv) dışa aktarım, TSV pano kopyalama ve önizleme penceresi.",
+        "Üstbilgi / Altbilgi & Sayfa Numarası Ekleme: Sol/Orta/Sağ üstbilgi ve altbilgi alanları; {page}, {total}, {date}, {title} dinamik yer tutucuları, başlangıç numarası, sayfa aralığı ('1-3, 5'), kapak sayfasını atlama, Türkçe TrueType font desteği, 4 sayfa rotasyonu uyumu ve tam Ctrl+Z / Ctrl+Y geri alma.",
+        "Windows Yerleşik Sesli Okuma (TTS): Harici kütüphanesiz WinRT (Microsoft Tolga tr-TR vb.) ve SAPI sesleriyle cümle bazlı sesli okuma; oynat/duraklat/sürdür, okuma hızı, ses seçimi, ileri/geri cümle atlama ve sayfa üzerinde anlık cümle vurgusu.",
+        "Ölçüm Araçları (Mesafe, Çevre, Alan): cm, mm, m, in, pt birimleri ve 1:1–1:500 mimari/mühendislik ölçekleriyle canlı önizlemeli mesafe, çoklu çizgi çevre ve Shoelace alan ölçümü; kalıcı vektör + etiket anotasyonu, Silgi ve Ctrl+Z / Ctrl+Y uyumu.",
+        "Tam Koyu ve Tam Beyaz Tema Eklentisi: Üst şerit, yan paneller, tablar, durum çubuğu ve belge tuvalini bütüncül dönüştüren Tam Koyu, Tam Beyaz ve Klasik Krem temaları ile açılışta seçimi hatırlama.",
+        "Tek Örnek Çalışma & Kaldığın Yeri Hatırlama Yükseltmeleri: Dışarıdan yeni PDF açıldığında mevcut pencereyi Win32 AllowSetForegroundWindow ile öne getirme, sürekli görünüm kaydırma yüzdesini (scroll_frac_y) birebir geri yükleme ve kapanışta açık tüm sekmeleri bir sonraki açılışta kaldığı sayfalarla geri getirme."
+      ]
+    },
     {
       "version": "3.1.1",
       "date": "2026-12-15",

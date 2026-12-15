@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import secrets
 import socket
+import sys
 import tempfile
 import threading
 from typing import Callable
@@ -45,6 +47,14 @@ def try_notify_existing_instance(
     token = str(info["token"])
     if not (1024 <= port <= 65535) or not token:
         return False
+
+    if sys.platform == "win32":
+        try:
+            pid_val = int(info.get("pid") or 0)
+            if pid_val > 0:
+                ctypes.windll.user32.AllowSetForegroundWindow(pid_val)
+        except Exception:
+            pass
 
     payload = json.dumps(
         {
