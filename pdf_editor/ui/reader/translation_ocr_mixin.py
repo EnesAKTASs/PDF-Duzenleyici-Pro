@@ -656,7 +656,7 @@ class ReaderTranslationOcrMixin:
         self.ctx_menu.add_command(label="Sayfayı 90° Sağa Döndür", command=self.rotate_current_view)
         self.ctx_menu.add_command(label="Bu Sayfada Metin Tanı (Windows OCR)", command=lambda: self.run_reader_ocr(all_pages=False))
         self.ctx_menu.add_command(label="🔊 Sesli Oku (Seçimden İtibaren)", command=lambda: self.open_read_aloud_bar(auto_start=True))
-        self.ctx_menu.add_command(label="📊 Sayfadaki Tabloyu Excel'e Aktar", command=self.open_table_export_dialog)
+        self.ctx_menu.add_command(label="📊 Tablo Alanı Seç → Excel'e Aktar", command=self.start_table_crop_mode)
         self.ctx_menu.add_command(label="Tam Ekran (F11)", command=self.toggle_fullscreen)
         self.ctx_menu.add_separator()
         self.ctx_menu.add_command(label="↩ Bağlantıdan Geri Dön (Alt+Sol)", command=self._navigate_back_link)
@@ -1503,7 +1503,7 @@ class ReaderTranslationOcrMixin:
         labels: list[str] = []
         vmap: dict[str, str] = {}
         for v in voices:
-            lbl = f"{v['name']} ({v.get('lang', '')})"
+            lbl = v["name"] if v.get("engine") in ("auto", "gemini") else f"{v['name']} ({v.get('lang', '')})"
             labels.append(lbl)
             vmap[lbl] = v["id"]
         self._tts_voice_map = vmap
@@ -1545,7 +1545,7 @@ class ReaderTranslationOcrMixin:
 
     def _on_tts_voice_change(self, _val=None):
         vid = self._selected_tts_voice_id()
-        if getattr(self, "_tts_engine", None) is not None and vid:
+        if getattr(self, "_tts_engine", None) is not None:
             self._tts_engine.set_voice(vid)
 
     def _build_tts_queue(self, from_selection: bool = True) -> list[dict]:

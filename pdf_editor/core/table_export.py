@@ -71,7 +71,16 @@ def _normalize_table_rows(raw_rows: list[list]) -> list[list[str]]:
 
 def _fallback_cluster_words_to_table(page: pymupdf.Page, clip_rect: pymupdf.Rect | None) -> list[list[str]]:
     """Çizgisiz (borderless) alan seçildiğinde kelimelerin (x, y) hizalamasından sütun/satır çıkarır."""
-    words = page.get_text("words", clip=clip_rect) if clip_rect is not None else page.get_text("words")
+    if clip_rect is not None:
+        q_rect = (pymupdf.Rect(clip_rect) + (-3.0, -3.0, 3.0, 3.0)).intersect(page.rect)
+        raw_words = page.get_text("words", clip=q_rect)
+        keep_box = pymupdf.Rect(clip_rect) + (-2.0, -2.0, 2.0, 2.0)
+        words = [
+            w for w in raw_words
+            if keep_box.contains(pymupdf.Point((w[0] + w[2]) * 0.5, (w[1] + w[3]) * 0.5))
+        ]
+    else:
+        words = page.get_text("words")
     if not words:
         return []
 
@@ -96,13 +105,16 @@ def _fallback_cluster_words_to_table(page: pymupdf.Page, clip_rect: pymupdf.Rect
     if cur_row:
         rows_words.append(sorted(cur_row, key=lambda item: item[0]))
 
-    if len(rows_words) < 2:
+    if not rows_words:
+        return []
+    if len(rows_words) < 2 and clip_rect is None:
         return []
 
-    # Hücre kümelerini aynı satırdaki büyük yatay boşluklara göre böl, ardından sütun merkezlerini hizala
-    gap_thresh = max(8.0, med_h * 0.95)
+    # Hücre kümelerini aynı satırdaki büyük yatay boşluklara göre böl
+    gap_thresh = max(7.0, med_h * 0.85)
     row_cells: list[list[tuple[float, float, str]]] = []
     all_spans: list[tuple[float, float]] = []
+    multi_spans: list[tuple[float, float]] = []
 
     for rwords in rows_words:
         cells: list[tuple[float, float, str]] = []
@@ -110,30 +122,33 @@ def _fallback_cluster_words_to_table(page: pymupdf.Page, clip_rect: pymupdf.Rect
         for item in rwords[1:]:
             if item[0] - cx1 > gap_thresh:
                 cells.append((cx0, cx1, " ".join(parts)))
-                all_spans.append((cx0, cx1))
                 cx0, cx1, parts = item[0], item[2], [item[4]]
             else:
                 cx1 = max(cx1, item[2])
                 parts.append(item[4])
         cells.append((cx0, cx1, " ".join(parts)))
-        all_spans.append((cx0, cx1))
         row_cells.append(cells)
+        all_spans.extend((c[0], c[1]) for c in cells)
+        if len(cells) >= 2:
+            multi_spans.extend((c[0], c[1]) for c in cells)
 
-    if not all_spans:
+    span_source = multi_spans if multi_spans else all_spans
+    if not span_source:
         return []
 
-    # Yatay X aralıklarını birleştirerek sütun bantları çıkar
-    all_spans.sort(key=lambda sp: sp[0])
+    # Çoklu hücreli satırların X aralıklarından sütun bantlarını çıkar (tek satırlık geniş başlıklar sütunları eritmesin)
+    span_source.sort(key=lambda sp: sp[0])
     col_bands: list[list[float]] = []
-    for sp0, sp1 in all_spans:
+    for sp0, sp1 in span_source:
         if not col_bands or sp0 > col_bands[-1][1] + 4.0:
             col_bands.append([sp0, sp1])
         else:
             col_bands[-1][1] = max(col_bands[-1][1], sp1)
 
     if len(col_bands) < 2:
-        # En az 2 sütunlu tablo yoksa satır metinlerini tek/çift sütun olarak dön
-        return [[ " ".join(c[2] for c in r) ] for r in row_cells]
+        if len(rows_words) < 2:
+            return []
+        return _normalize_table_rows([[" ".join(c[2] for c in r)] for r in row_cells])
 
     matrix: list[list[str]] = []
     for rcells in row_cells:
@@ -151,6 +166,29 @@ def _fallback_cluster_words_to_table(page: pymupdf.Page, clip_rect: pymupdf.Rect
     return _normalize_table_rows(matrix)
 
 
+def _clip_has_table_lines(page: pymupdf.Page, clip_r: pymupdf.Rect) -> bool:
+    """Seçilen kırpma alanı içinde gerçek kenarlık çizgisi/kutusu olup olmadığını kontrol eder."""
+    q_r = (clip_r + (-4.0, -4.0, 4.0, 4.0)).intersect(page.rect)
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return True
+    line_hits = 0
+    for dr in drawings:
+        r = dr.get("rect")
+        if r is None:
+            continue
+        dr_r = pymupdf.Rect(r)
+        if not dr_r.intersects(q_r):
+            continue
+        w, h = dr_r.width, dr_r.height
+        if w >= 12.0 or h >= 12.0:
+            line_hits += 1
+            if line_hits >= 2:
+                return True
+    return False
+
+
 def extract_tables_from_page(
     page: pymupdf.Page,
     page_idx: int = 0,
@@ -162,18 +200,34 @@ def extract_tables_from_page(
     """
     clip_r = pymupdf.Rect(clip_disp_rect) if clip_disp_rect is not None else None
     extracted: list[dict] = []
+    clip_word_count = 0
+    use_lines = True
+    if clip_r is not None:
+        try:
+            q_r = (clip_r + (-2.0, -2.0, 2.0, 2.0)).intersect(page.rect)
+            clip_word_count = len(page.get_text("words", clip=q_r))
+        except Exception:
+            clip_word_count = 0
+        use_lines = _clip_has_table_lines(page, clip_r)
 
-    strategies = ("lines_strict", "lines", "text")
+    strategies = (("lines_strict", "lines") if use_lines else ()) if clip_r is not None else ("lines_strict", "lines", "text")
     for strat in strategies:
         try:
-            finder = page.find_tables(clip=clip_r, strategy=strat)
+            q_clip = (clip_r + (-2.0, -2.0, 2.0, 2.0)).intersect(page.rect) if clip_r is not None else None
+            finder = page.find_tables(clip=q_clip, strategy=strat)
             tbls = list(getattr(finder, "tables", None) or ())
         except Exception:
             tbls = []
         if not tbls:
             continue
         cand_list: list[dict] = []
+        total_cells_words = 0
         for idx, t in enumerate(tbls):
+            bbox_t = pymupdf.Rect(getattr(t, "bbox", None) or (0, 0, 0, 0))
+            if clip_r is not None and not bbox_t.is_empty:
+                inter = bbox_t & (clip_r + (-8.0, -8.0, 8.0, 8.0))
+                if inter.get_area() < bbox_t.get_area() * 0.45:
+                    continue
             try:
                 raw_mat = _extract_rows_accurate(page, t)
                 rows = _normalize_table_rows(raw_mat)
@@ -184,11 +238,12 @@ def extract_tables_from_page(
             col_cnt = max(len(r) for r in rows)
             if strat == "text" and col_cnt < 2 and len(rows) < 2:
                 continue
-            bbox = tuple(float(v) for v in (getattr(t, "bbox", None) or (0, 0, 0, 0)))
+            total_cells_words += sum(len(c.split()) for r in rows for c in r if c)
+            bbox = tuple(float(v) for v in bbox_t)
             cand_list.append({
                 "page_idx": int(page_idx),
                 "table_idx": idx + 1,
-                "title": f"Sayfa {page_idx + 1} - Tablo {len(cand_list) + 1}",
+                "title": f"Sayfa {page_idx + 1} - Seçilen Tablo {len(cand_list) + 1}" if clip_r is not None else f"Sayfa {page_idx + 1} - Tablo {len(cand_list) + 1}",
                 "rows": rows,
                 "row_count": len(rows),
                 "col_count": col_cnt,
@@ -196,10 +251,12 @@ def extract_tables_from_page(
                 "strategy": strat,
             })
         if cand_list:
+            if clip_r is not None and clip_word_count >= 4 and total_cells_words < clip_word_count * 0.55:
+                continue
             extracted = cand_list
             break
 
-    # Kullanıcı açıkça dikdörtgen bölge seçtiyse ve find_tables yakalayamadıysa koordinat kümelemesiyle çıkar
+    # Kullanıcı dikdörtgen bölge seçtiyse ve çizgili yakalanmadıysa sıkı koordinat kümelemesiyle çıkar
     if not extracted and clip_r is not None:
         fb_rows = _fallback_cluster_words_to_table(page, clip_r)
         if fb_rows:

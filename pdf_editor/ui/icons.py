@@ -625,7 +625,13 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.line([28, 44, 44, 30], fill="#0369A1", width=2)
     set_icon("measure_area", im, 18, with_large=True)
 
-    # Tam Beyaz & Tam Koyu Tema İkonları
+    # Klasik Normal (Krem), Tam Beyaz & Tam Koyu Tema İkonları
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 12, 54, 52], radius=10, fill="#F5EFE6", outline="#B45309", width=3)
+    d.ellipse([20, 20, 44, 44], fill="#FDBA74", outline="#C2410C", width=2)
+    set_icon("theme_cream", im, 18, with_large=True)
+
     im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.ellipse([18, 18, 46, 46], fill="#FEF08A", outline="#D97706", width=4)

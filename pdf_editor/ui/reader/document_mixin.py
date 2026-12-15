@@ -129,6 +129,8 @@ class ReaderDocumentMixin:
                 text_color="#E5E7EB" if is_dark else ("#78350F" if is_sepia else COLORS["text_main"]),
             )
         cur_ui = getattr(self, "app_ui_theme", "cream")
+        if hasattr(self, "btn_theme_cream"):
+            self._style_action_btn(self.btn_theme_cream, cur_ui == "cream", inactive_fg="transparent")
         if hasattr(self, "btn_theme_white"):
             self._style_action_btn(self.btn_theme_white, cur_ui == "white", inactive_fg="transparent")
         if hasattr(self, "btn_theme_dark"):
@@ -149,6 +151,12 @@ class ReaderDocumentMixin:
         order = ("normal", "sepia", "dark")
         cur_i = order.index(self.reading_theme) if self.reading_theme in order else 0
         self.set_reading_theme(order[(cur_i + 1) % len(order)])
+
+    def toggle_app_theme(self, theme_key: str):
+        """Tam Beyaz veya Tam Koyu temayı aç/kapa yapar; aktifken tekrar basılırsa Normal temaya döner."""
+        cur = getattr(self, "app_ui_theme", "cream")
+        target = "cream" if cur == theme_key else theme_key
+        self.set_app_theme(target)
 
     def set_app_theme(self, theme_key: str, *, save_pref: bool = True):
         """Tüm uygulama arayüzünü (Ribbon, sekmeler, paneller, alt bar ve PDF sayfaları) Tam Beyaz / Tam Koyu / Klasik temaya geçirir."""
@@ -281,10 +289,37 @@ class ReaderDocumentMixin:
             ("lbl_zoom", "text_main"),
             ("lbl_toc_source", "text_muted"),
             ("lbl_tts_status", "text_muted"),
+            ("_tts_lbl_title", "text_main"),
+            ("_tts_lbl_rate", "text_muted"),
+            ("_tts_lbl_voice", "text_muted"),
+            ("lbl_measure_readout", "text_main"),
         ):
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.configure(text_color=COLORS[col_key])
+
+        for sb_btn in getattr(self, "_bottom_sand_btns", ()):
+            try:
+                sb_btn.configure(
+                    fg_color=COLORS["sand_bg"],
+                    hover_color=COLORS["sand_hover"],
+                    border_color=COLORS["sand_border"],
+                    text_color=COLORS["sand_text"],
+                )
+            except Exception:
+                pass
+
+        for ab in getattr(self, "_ribbon_action_btns", ()):
+            try:
+                self._style_action_btn(ab, False, inactive_fg="transparent")
+            except Exception:
+                pass
+
+        if hasattr(self, "zoom_slider"):
+            try:
+                self.zoom_slider.configure(button_color=COLORS["peach_accent"], progress_color=COLORS["peach_border"])
+            except Exception:
+                pass
 
         if hasattr(self, "find_bar") and hasattr(self.find_bar, "configure"):
             try:

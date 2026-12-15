@@ -119,7 +119,7 @@ class ReaderInteractionMixin:
                     hover_color = "#4F46E5"
                     hover_is_widget = True
                     new_cursor = "hand2"
-            elif self.interaction_mode not in ("edit_text", "snapshot", "redact", "stamp_place"):
+            elif self.interaction_mode not in ("edit_text", "snapshot", "redact", "table_crop", "measure", "stamp_place"):
                 hit_st = self._find_sticky_at(p_entry, cx, cy)
                 if hit_st is not None:
                     hovered_xref = hit_st["xref"]
@@ -361,7 +361,7 @@ class ReaderInteractionMixin:
             self._set_canvas_cursor("circle" if self.pen_eraser_mode else "tcross")
         elif self.interaction_mode in ("freetext", "stamp_place"):
             self._set_canvas_cursor("tcross")
-        elif self.interaction_mode in ("snapshot", "redact"):
+        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "measure"):
             self._set_canvas_cursor("crosshair")
         elif self.interaction_mode == "form":
             self._set_canvas_cursor("hand2")
@@ -1099,6 +1099,8 @@ class ReaderInteractionMixin:
         rx0, ry0 = min(box["x0"], box["x1"]), min(box["y0"], box["y1"])
         rx1, ry1 = max(box["x0"], box["x1"]), max(box["y0"], box["y1"])
         if (rx1 - rx0) < 8.0 or (ry1 - ry0) < 8.0:
+            if box["mode"] in ("table_crop", "snapshot", "redact"):
+                self.status_label.configure(text="İpucu: Alan seçmek için sol tuşla sürükleyip dikdörtgen çizin (ESC ile iptal).")
             return
         p_entry = self._get_rendered_page_by_id(box["page_idx"])
         if p_entry is None:
@@ -1260,6 +1262,13 @@ class ReaderInteractionMixin:
             messagebox.showinfo("Metadata Temizliği", msg)
 
     # ======================== v3.2: TABLO → EXCEL, ÜST/ALTBİLGİ & ÖLÇÜM ARAÇLARI ========================
+    def start_table_crop_mode(self):
+        """Ekran Kırp (Snapshot) benzeri tablo alanı seçme modunu başlatır."""
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce tablosunu aktarmak istediğiniz PDF belgesini açın.")
+            return
+        self.set_interaction_mode("table_crop")
+
     def open_table_export_dialog(self, initial_tables: list[dict] | None = None, skip_auto_scan: bool = False):
         if self.doc is None:
             messagebox.showinfo("Bilgi", "Önce tablolarını aktarmak istediğiniz PDF belgesini açın.")

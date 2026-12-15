@@ -622,13 +622,13 @@ class ReaderToolbarMixin:
         )
         quick_col = ctk.CTkFrame(g_nav, height=10, fg_color="transparent")
         quick_col.pack(side="left", padx=(2, 1), pady=1)
-        self._make_ribbon_mini_btn(
-            quick_col, "Tablo → Excel", "table_excel", self.open_table_export_dialog,
-            width=106, tooltip="Sayfadaki PDF tablosunu tek tıkla Excel (.xlsx) veya CSV dosyasına dönüştür",
+        self._home_table_btn = self._make_ribbon_mini_btn(
+            quick_col, "Tablo → Excel", "table_excel", self.start_table_crop_mode,
+            width=106, tooltip="Ekran kırp gibi tablo alanını fareyle seçip Excel (.xlsx) veya CSV'ye dönüştür",
         )
         self._make_ribbon_mini_btn(
             quick_col, "Sesli Oku", "tts_read", self.open_read_aloud_bar,
-            width=106, tooltip="Windows yerleşik sesli okuma motoru ile sayfayı/seçimi dinle",
+            width=106, tooltip="Akıcı Windows / Doğal AI sesli okuma ile sayfayı veya seçimi dinle",
         )
 
         # Grup 2: Metin, Not & İşaretleme
@@ -847,8 +847,8 @@ class ReaderToolbarMixin:
         )
         self._form_tool_btns["snapshot"] = btn_snap
         btn_tbl = self._make_ribbon_big_btn(
-            g_sec, "Tablo\nExcel", "table_excel", self.open_table_export_dialog,
-            width=66, tooltip="Sayfadaki veya seçilen alandaki PDF tablosunu Excel / CSV olarak çıkar",
+            g_sec, "Tablo\nExcel", "table_excel", self.start_table_crop_mode,
+            width=66, tooltip="Ekran Kırp gibi sayfadan tablo alanı seçip Excel (.xlsx) veya CSV olarak çıkar",
         )
         self._form_tool_btns["table_crop"] = btn_tbl
         btn_red = self._make_ribbon_big_btn(
@@ -974,29 +974,34 @@ class ReaderToolbarMixin:
         g_disp = self._make_ribbon_group(panel, "Ekran & Tema")
         self._make_ribbon_big_btn(
             g_disp, "90°\nDöndür", "rotate", self.rotate_current_view,
-            width=64, tooltip="Aktif sayfayı 90° sağa döndür",
+            width=58, tooltip="Aktif sayfayı 90° sağa döndür",
+        )
+        self.btn_theme_cream = self._make_ribbon_big_btn(
+            g_disp, "Normal\nTema", "theme_cream", lambda: self.set_app_theme("cream"),
+            width=58, tooltip="Varsayılan Klasik Krem arayüze ve Normal okuma moduna geri dön",
+            active=(getattr(self, "app_ui_theme", "cream") == "cream"),
         )
         self.btn_theme_white = self._make_ribbon_big_btn(
-            g_disp, "Tam\nBeyaz", "theme_white", lambda: self.set_app_theme("white"),
-            width=64, tooltip="Tüm uygulama penceresini ve sayfaları Tam Beyaz (Açık) temaya geçir",
+            g_disp, "Tam\nBeyaz", "theme_white", lambda: self.toggle_app_theme("white"),
+            width=56, tooltip="Tam Beyaz temayı aç/kapa (tekrar tıklayınca Normal temaya döner)",
             active=(getattr(self, "app_ui_theme", "cream") == "white"),
         )
         self.btn_theme_dark = self._make_ribbon_big_btn(
-            g_disp, "Tam\nKoyu", "theme_dark", lambda: self.set_app_theme("dark"),
-            width=64, tooltip="Tüm uygulama penceresini ve sayfaları Tam Koyu (Karanlık) temaya geçir",
+            g_disp, "Tam\nKoyu", "theme_dark", lambda: self.toggle_app_theme("dark"),
+            width=56, tooltip="Tam Koyu temayı aç/kapa (tekrar tıklayınca Normal temaya döner)",
             active=(getattr(self, "app_ui_theme", "cream") == "dark"),
         )
         self.btn_reading_theme = self._make_ribbon_big_btn(
             g_disp, f"Tema:\n{READING_THEMES['normal']['label']}", "theme_mode", self.cycle_reading_theme,
-            width=68, tooltip="Sayfa Okuma Filtresi: Normal → Sepya → Koyu (Ctrl+D)",
+            width=62, tooltip="Sayfa Okuma Filtresi: Normal → Sepya → Koyu (Ctrl+D)",
         )
         self._make_ribbon_big_btn(
             g_disp, "Sesli\nOku", "tts_read", self.open_read_aloud_bar,
-            width=60, tooltip="Windows yerleşik sesli okuma çubuğunu aç",
+            width=56, tooltip="Akıcı Türkçe / İngilizce sesli okuma çubuğunu aç",
         )
         self._make_ribbon_big_btn(
             g_disp, "Tam\nEkran", "fullscreen", self.toggle_fullscreen,
-            width=60, tooltip="Tam Ekran Modu (F11)",
+            width=56, tooltip="Tam Ekran Modu (F11)",
         )
         pan_col = ctk.CTkFrame(g_disp, height=10, fg_color="transparent")
         pan_col.pack(side="left", padx=(3, 0), pady=1)
@@ -1850,12 +1855,13 @@ class ReaderToolbarMixin:
         row = ctk.CTkFrame(self.tts_bar, fg_color="transparent")
         row.pack(fill="x", padx=12, pady=5)
 
-        ctk.CTkLabel(
+        self._tts_lbl_title = ctk.CTkLabel(
             row,
             text="🔊 Sesli Okuma:",
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             text_color=COLORS["text_main"],
-        ).pack(side="left", padx=(0, 6))
+        )
+        self._tts_lbl_title.pack(side="left", padx=(0, 6))
 
         self.btn_tts_play = ctk.CTkButton(
             row,
@@ -1908,10 +1914,11 @@ class ReaderToolbarMixin:
             command=lambda: self.skip_read_aloud(1),
         ).pack(side="left", padx=(2, 8))
 
-        ctk.CTkLabel(row, text="Hız:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"]).pack(side="left", padx=(0, 4))
+        self._tts_lbl_rate = ctk.CTkLabel(row, text="Hız:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"])
+        self._tts_lbl_rate.pack(side="left", padx=(0, 4))
         self.cmb_tts_rate = ctk.CTkComboBox(
             row,
-            values=["0.8x", "1.0x", "1.2x", "1.4x", "1.6x", "2.0x"],
+            values=["0.8x", "0.9x", "1.0x", "1.1x", "1.2x", "1.4x", "1.6x", "2.0x"],
             width=70,
             height=26,
             state="readonly",
@@ -1920,16 +1927,17 @@ class ReaderToolbarMixin:
         self.cmb_tts_rate.set("1.0x")
         self.cmb_tts_rate.pack(side="left", padx=(0, 8))
 
-        ctk.CTkLabel(row, text="Ses:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"]).pack(side="left", padx=(0, 4))
+        self._tts_lbl_voice = ctk.CTkLabel(row, text="Ses:", font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=COLORS["text_muted"])
+        self._tts_lbl_voice.pack(side="left", padx=(0, 4))
         self.cmb_tts_voice = ctk.CTkComboBox(
             row,
-            values=["Otomatik (Windows Türkçe)"],
-            width=180,
+            values=["Otomatik (TR / EN Akıllı)"],
+            width=220,
             height=26,
             state="readonly",
             command=self._on_tts_voice_change,
         )
-        self.cmb_tts_voice.set("Otomatik (Windows Türkçe)")
+        self.cmb_tts_voice.set("Otomatik (TR / EN Akıllı)")
         self.cmb_tts_voice.pack(side="left", padx=(0, 10))
 
         self.lbl_tts_status = ctk.CTkLabel(
@@ -2144,6 +2152,8 @@ class ReaderToolbarMixin:
 
         if getattr(self, "_home_snap_btn", None) is not None:
             self._style_action_btn(self._home_snap_btn, mode == "snapshot", inactive_fg="transparent")
+        if getattr(self, "_home_table_btn", None) is not None:
+            self._style_action_btn(self._home_table_btn, mode == "table_crop", inactive_fg="transparent")
         if getattr(self, "_draw_pen_btn", None) is not None:
             self._style_action_btn(self._draw_pen_btn, mode == "pen", inactive_fg="transparent")
         for sk, sbtn in getattr(self, "shape_tool_btns", {}).items():

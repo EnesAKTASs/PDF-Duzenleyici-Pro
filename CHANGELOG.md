@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.2.1 — Akıcı Çift Dilli Sesli Okuma, Alan Seçmeli Tablo → Excel & Normal Tema Geçişi (2026-12-15)
+
+- Daha Akıcı Türkçe & İngilizce Sesli Okuma (TTS): PDF satır kırılımlarını ve tireli kelimeleri otomatik birleştirme, kısaltma/ondalık sayı bölünmesini önleme, cümle dili tespitiyle Türkçe ve İngilizce metinleri ayrı yerel/doğal seslere yönlendirme, WAV sessizlik kırpma, SSML nefes durakları, arka planda sonraki cümleyi önden hazırlama (lookahead prefetch) ve isteğe bağlı Gemini Doğal AI ses desteği eklendi.
+- Ekran Kırp Gibi Alan Seçmeli Tablo → Excel: Giriş, Yorumlar/İmza ve sağ tık menüsündeki 'Tablo → Excel' komutu doğrudan çizim-seçim modunu (table_crop) açar; kullanıcının seçtiği dikdörtgen alandaki çizgili/çizgisiz tabloları (geniş başlık satırları dâhil) önizlemeye alıp Excel/CSV'ye aktarır.
+- Normal Temaya Dönüş & Tam Arayüz Tema Yenilemesi: Görünüm sekmesine açık 'Normal Tema' (Klasik Krem) butonu eklendi; ayrıca 'Tam Beyaz' veya 'Tam Koyu' butonuna ikinci kez basıldığında tek tıkla Normal temaya dönülmesi ve tüm şerit/alt bar buton renklerinin eksiksiz yenilenmesi sağlandı.
+
 ## v3.2.0 — Üretkenlik & Erişilebilirlik Gücü (Tablo → Excel, Üst/Altbilgi, Sesli Okuma, Ölçüm, Tam Koyu/Beyaz Tema) (2026-12-15)
 
 - PDF Tablosundan Tek Tıkla Excel / CSV Çıkarma: Çizgili ve çizgisiz tabloları otomatik algılama veya fareyle tablo bölgesi seçme; harici kütüphane gerektirmeyen biçimli OpenXML (.xlsx), Türkçe uyumlu UTF-8-BOM (.csv) dışa aktarım, TSV pano kopyalama ve önizleme penceresi.

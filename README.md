@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.2.1** | 2026-12-15 | **Akıcılık & UX Düzeltmeleri:** Paragraf birleştirmeli akıcı TR/EN sesli okuma (lookahead + WAV kırpma + çift dil), Ekran Kırp gibi alan seçmeli **Tablo → Excel** ve **Normal Tema** geri dönüş butonu/toggle |
 | **v3.2.0** | 2026-12-15 | **Üretkenlik & Erişilebilirlik Gücü:** Tek tıkla PDF Tablosu → Excel (`.xlsx`)/.CSV çıkarma, Üstbilgi/Altbilgi & Sayfa Numarası, Windows yerleşik Sesli Okuma (TTS), Mesafe/Çevre/Alan Ölçüm araçları, Tam Koyu/Beyaz tema ve çoklu sekme oturumu geri yükleme |
 | **v3.1.1** | 2026-12-15 | Uygulama içi Güncelleme Merkezi'ne **Sürüm Geçmişi** sekmesi, uzak `release_history` senkronizasyonu ve GitHub `README.md` / `CHANGELOG.md` sürüm günlüğü |
 | **v3.1.0** | 2026-12-15 | **Ofis & Resmî Güç:** AcroForm form doldurma, şeffaf el yazısı imzası & Türkçe kaşe/logo (boyutlandırma + 4 rotasyon), 300 DPI Snapshot, kalıcı Sansürleme (Redaction), Flatten & Meta Veri Temizliği |
@@ -43,5 +44,5 @@ python main.py
 Yeni sürüm paketi üretmek ve GitHub + sürüm günlüğünü güncellemek için:
 
 ```powershell
-python guncelleme_yayinla.py --version 3.2.0 --notes "..." --push
+python guncelleme_yayinla.py --version 3.2.1 --notes "..." --push
 ```

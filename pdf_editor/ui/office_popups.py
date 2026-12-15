@@ -979,7 +979,24 @@ class TableExportDialog(ctk.CTkToplevel):
 
         self.tree_wrap = ctk.CTkFrame(self, fg_color=COLORS["bg_surface"], corner_radius=9, border_width=1, border_color=COLORS["border"])
         self.tree_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-        self.tree = ttk.Treeview(self.tree_wrap, show="headings")
+        try:
+            st = ttk.Style(self)
+            st.configure(
+                "TablePreview.Treeview",
+                background=COLORS["bg_surface"],
+                fieldbackground=COLORS["bg_surface"],
+                foreground=COLORS["text_main"],
+                rowheight=24,
+            )
+            st.configure(
+                "TablePreview.Treeview.Heading",
+                background=COLORS["bg_card"],
+                foreground=COLORS["text_main"],
+                font=(FONT_FAMILY, 10, "bold"),
+            )
+            self.tree = ttk.Treeview(self.tree_wrap, show="headings", style="TablePreview.Treeview")
+        except Exception:
+            self.tree = ttk.Treeview(self.tree_wrap, show="headings")
         ys = ttk.Scrollbar(self.tree_wrap, orient="vertical", command=self.tree.yview)
         xs = ttk.Scrollbar(self.tree_wrap, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -1036,7 +1053,7 @@ class TableExportDialog(ctk.CTkToplevel):
         for item in self.tree.get_children():
             self.tree.delete(item)
         if not self.tables:
-            self.lbl_summary.configure(text="⚠ Tablo algılanmadı — 'Sayfadan Tablo Alanı Seç' ile bölge çizin.")
+            self.lbl_summary.configure(text="⚠ Seçilen alanda tablo algılanamadı — 'Sayfadan Tablo Alanı Seç' ile tekrar çizin.")
             self.cmb_table.configure(values=["Tablo Bulunamadı"])
             self.cmb_table.set("Tablo Bulunamadı")
             self.tree["columns"] = ()

@@ -962,6 +962,8 @@ class ReaderLayoutMixin:
             text_color=COLORS["sand_text"],
         )
         btn_fit.pack(side="left", padx=(2, 0))
+        self._bottom_sand_btns = [btn_prev, btn_next, btn_zoom_out, btn_zoom_in, btn_fit]
+        self._bottom_dividers = getattr(self, "_bottom_dividers", [])
         ModernTooltip(btn_fit, "Sayfayı ekrana sığdırıp ortala", position="top")
 
     def _sync_view_mode_buttons(self):
