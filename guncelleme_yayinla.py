@@ -24,7 +24,11 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from pdf_editor.config.version import APP_VERSION, RUNTIME_VERSION, parse_version_tuple  # noqa: E402
-from pdf_editor.services.updater import build_release_update_artifacts, parse_update_source_input  # noqa: E402
+from pdf_editor.services.updater import (  # noqa: E402
+    build_release_update_artifacts,
+    parse_update_source_input,
+    render_changelog_markdown,
+)
 
 
 def _bump_semver(ver: str, part: str = "patch") -> str:
@@ -114,27 +118,34 @@ def main():
         installer_url_override=inst_url_ov,
     )
 
+    changelog_md = os.path.join(PROJECT_ROOT, "CHANGELOG.md")
+    with open(changelog_md, "w", encoding="utf-8") as cf_md:
+        cf_md.write(render_changelog_markdown(res.get("changelog_entries") or []))
+
     kb = res["manifest"]["patch_size"] / 1024.0
     print(f"[OK] Sürüm: v{target_ver}")
     print(f"[OK] Hızlı Güncelleme Paketi: {res['zip_path']} ({kb:.1f} KB)")
     print(f"[OK] Manifest Dosyaları: {res['root_manifest']} ve {res['out_manifest']}")
+    print(f"[OK] Sürüm Günlüğü: {changelog_md}")
 
     if args.push:
         git_dir = os.path.join(PROJECT_ROOT, ".git")
         if not os.path.isdir(git_dir):
             print("[UYARI] Bu klasörde henüz Git deposu (.git) başlatılmamış. Önce GitHub deponuzu bağlayın.")
             return
+        stage_items = [
+            "update_manifest.json",
+            "Cikti/update_manifest.json",
+            "Cikti/guncelleme_paketi.zip",
+            "pdf_editor",
+            "main.py",
+            "guncelleme_yayinla.py",
+            "CHANGELOG.md",
+        ]
+        if os.path.isfile(os.path.join(PROJECT_ROOT, "README.md")):
+            stage_items.append("README.md")
         subprocess.run(
-            [
-                "git",
-                "add",
-                "update_manifest.json",
-                "Cikti/update_manifest.json",
-                "Cikti/guncelleme_paketi.zip",
-                "pdf_editor",
-                "main.py",
-                "guncelleme_yayinla.py",
-            ],
+            ["git", "add", *stage_items],
             cwd=PROJECT_ROOT,
             check=True,
         )

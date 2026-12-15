@@ -1,0 +1,46 @@
+# PDF Düzenleyici Pro
+
+Windows için PyMuPDF ve CustomTkinter tabanlı, **modern şerit arayüzlü**, **Türkçe OCR** ve **Hibrit Yapay Zekâ Çeviri** destekli hızlı PDF okuyucu ve ofis düzenleme aracı.
+
+> **Hemen Kur:** [Son Kurulum Dosyasını İndir (`PDF_Duzenleyici_Pro_Kurulum.exe`)](https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe)  
+> Kurulu uygulamayı açtıktan sonra sağ üstteki **Güncelle** butonuna tıklayarak en yeni özellikleri saniyeler içinde (~350 KB paketle) otomatik çekebilirsiniz.
+
+---
+
+## Öne Çıkan Özellikler
+
+- **Okuma & Çoklu Sekme:** Tek/Çift/Sürekli sayfa modları, kalan sayfa & tema (Normal / Sepya / Gece) hatırlama, **Dosya** menüsünde Son Açılan Dosyalar, şifreli PDF açma/kaydetme ve Tek Örnek (Single-Instance) pencere yönetimi.
+- **Ofis & Resmî İşler (Form, İmza, Kaşe, Sansür):** Etkileşimli **AcroForm** form doldurma, kâğıt arka planını otomatik temizleyen **Şeffaf El Yazısı İmzası**, 7 hazır Türkçe resmî kaşe + logo ekleme (taşıma ve köşeden boyutlandırma), **300 DPI Bölge Kırpma (Snapshot → Pano/PNG)**, kalıcı **Sansürleme (Redaction)**, **Tümünü Düzleştir (Flatten)** ve meta veri temizliği.
+- **Çizim, Not & Doğrudan Metin Düzenleme:** Kalem, kaligrafi/fosforlu uçlar, geometrik şekil ve oklar, sürüklenip büyütülebilen **Metin Kutusu**, modern **Yapışkan Not**, tıklanabilir içindekiler/web bağlantıları ve mevcut fontu koruyan **Doğrudan Metin Düzenleme** (`Ctrl+Z` / `Ctrl+Y` tüm işlemler için global geri/ileri alma).
+- **Hibrit Yapay Zekâ Çeviri & Not Defteri:** Seçili cümlede anlık çeviri balonu ve vurgula/altını çiz/üstü çizili hızlı aksiyonlar (Google Gemini, OpenAI uyumlu API'ler veya ücretsiz çevrimdışı yerel Ollama), SQLite çeviri önbelleği ve kişisel çalışma notlarını dışa aktarma.
+- **WinRT OCR & PDF Araçları:** Windows yerleşik OCR motoruyla taranmış ve yan/ters dönmüş PDF'lerden metin tanıma, görsel sayfa düzenleme, birleştirme, sıkıştırma, filigran ve Office / JPG-PNG ↔ PDF dönüştürücü.
+
+---
+
+## Sürüm Geçmişi Özeti
+
+Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGELOG.md](./CHANGELOG.md) dosyasını veya uygulama içi **Güncelle → Sürüm Geçmişi** sekmesini inceleyebilirsiniz.
+
+| Sürüm | Tarih | Öne Çıkan Yenilikler |
+| :--- | :--- | :--- |
+| **v3.1.1** | 2026-12-15 | Uygulama içi Güncelleme Merkezi'ne **Sürüm Geçmişi** sekmesi, uzak `release_history` senkronizasyonu ve GitHub `README.md` / `CHANGELOG.md` sürüm günlüğü |
+| **v3.1.0** | 2026-12-15 | **Ofis & Resmî Güç:** AcroForm form doldurma, şeffaf el yazısı imzası & Türkçe kaşe/logo (boyutlandırma + 4 rotasyon), 300 DPI Snapshot, kalıcı Sansürleme (Redaction), Flatten & Meta Veri Temizliği |
+| **v3.0.0** | 2026-12-14 | Birleşik Global `Ctrl+Z` / `Ctrl+Y`, okuma oturumu ve son dosyalar hafızası, şifreli PDF desteği, Single-Instance sekme açma ve 6 modüllü `reader/` mimarisi |
+| **v2.3.0** | 2026-12-14 | WinRT OCR yenilemesi (220 DPI kontrast + otomatik yön algılama), Araçlar penceresi ön odak/otomatik PDF yükleme, net 4x LANCZOS görev çubuğu ikonu |
+| **v2.2.2** | 2026-12-13 | Alt durum çubuğu `Design by EA and Antigravity` imzası ve canlı uzaktan güncelleme doğrulaması |
+| **v2.2.1** | 2026-12-13 | Açılır **Dosya** menüsü, duyarlı (responsive) ikonlu şerit düzeni ve GitHub uzaktan güncelleme sistemi |
+| **v2.2.0** | 2026-12-13 | Sekmeli şerit arayüz, çoklu PDF sekmeleri, doğrudan metin düzenleme, şekiller/oklar, OCR, JPG/PNG dönüştürücü, Hibrit AI çeviri ve tek tıkla Windows kurulumu |
+
+---
+
+## Geliştiriciler İçin
+
+```powershell
+python main.py
+```
+
+Yeni sürüm paketi üretmek ve GitHub + sürüm günlüğünü güncellemek için:
+
+```powershell
+python guncelleme_yayinla.py --version 3.1.1 --notes "..." --push
+```

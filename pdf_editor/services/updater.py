@@ -1,7 +1,7 @@
 """Uzaktan Güncelleme Servisi (GitHub / Manifest URL + ~250 KB Hızlı Katman ve Tam Kurulum EXE Desteği)."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -28,6 +28,7 @@ from pdf_editor.config.version import (
     get_app_update_root,
     is_newer_version,
     is_runtime_compatible,
+    parse_version_tuple,
 )
 from pdf_editor.services.translator import DEFAULT_CONFIG_DIR
 
@@ -51,6 +52,177 @@ class UpdateCheckResult:
     min_runtime_version: str = "2.2.0"
     source_label: str = ""
     status_message: str = ""
+    release_history: list[dict] = field(default_factory=list)
+
+
+def normalize_changelog_entries(raw_entries) -> list[dict]:
+    """Sürüm günlüğü kayıtlarını geçerli, sürüm sırasına dizilmiş standart sözlük listesine dönüştürür."""
+    if not isinstance(raw_entries, list):
+        return []
+    out: list[dict] = []
+    for item in raw_entries:
+        if not isinstance(item, dict):
+            continue
+        ver = str(item.get("version") or "").strip().lstrip("vV")
+        if not ver:
+            continue
+        raw_hl = item.get("highlights") or item.get("changes") or []
+        if isinstance(raw_hl, str):
+            highlights = [s.strip("•- \t") for s in raw_hl.splitlines() if s.strip()]
+        elif isinstance(raw_hl, list):
+            highlights = [str(x).strip() for x in raw_hl if str(x).strip()]
+        else:
+            highlights = []
+        notes_fallback = str(item.get("notes") or "").strip()
+        if not highlights and notes_fallback:
+            highlights = [s.strip() for s in re.split(r"\s*;\s*|\n+", notes_fallback) if s.strip()]
+        out.append({
+            "version": ver,
+            "date": str(item.get("date") or "").strip(),
+            "title": str(item.get("title") or f"v{ver} Güncellemesi").strip(),
+            "highlights": highlights,
+        })
+    out.sort(key=lambda e: parse_version_tuple(e["version"]), reverse=True)
+    return out
+
+
+def load_local_changelog(changelog_path: str | None = None) -> list[dict]:
+    """Paket içindeki changelog.json dosyasından yerleşik sürüm geçmişini yükler."""
+    cand = changelog_path or get_resource_path(os.path.join("pdf_editor", "config", "changelog.json"))
+    if not cand or not os.path.isfile(cand):
+        return []
+    try:
+        with open(cand, "r", encoding="utf-8-sig") as f:
+            return normalize_changelog_entries(json.load(f))
+    except Exception:
+        return []
+
+
+def merge_release_histories(
+    remote_history: list[dict] | None = None,
+    local_history: list[dict] | None = None,
+    remote_version: str = "",
+    remote_notes: str = "",
+    remote_date: str = "",
+) -> list[dict]:
+    """Uzak manifest ve yerel sürüm geçmişini çakışmasız tek kronolojik listede birleştirir."""
+    by_key: dict[tuple[int, ...], dict] = {}
+    for entry in normalize_changelog_entries(local_history or []):
+        k = parse_version_tuple(entry["version"])
+        by_key[k] = entry
+
+    for entry in normalize_changelog_entries(remote_history or []):
+        k = parse_version_tuple(entry["version"])
+        existing = by_key.get(k)
+        if existing is None or len(entry.get("highlights", [])) >= len(existing.get("highlights", [])):
+            by_key[k] = entry
+
+    rem_clean = (remote_version or "").strip().lstrip("vV")
+    if rem_clean:
+        rk = parse_version_tuple(rem_clean)
+        if rk not in by_key:
+            hl = [s.strip() for s in re.split(r"\s*;\s*|\n+", remote_notes or "") if s.strip()]
+            by_key[rk] = {
+                "version": rem_clean,
+                "date": (remote_date or "").strip()[:10],
+                "title": f"v{rem_clean} Güncellemesi",
+                "highlights": hl or ["Yeni geliştirmeler ve iyileştirmeler."],
+            }
+
+    merged = list(by_key.values())
+    merged.sort(key=lambda e: parse_version_tuple(e["version"]), reverse=True)
+    return merged
+
+
+def format_release_history_text(
+    entries: list[dict],
+    current_version: str = APP_VERSION,
+    remote_version: str = "",
+) -> str:
+    """Uygulama içi Sürüm Geçmişi metin kutusu için okunaklı özet üretir."""
+    if not entries:
+        return "Henüz kayıtlı sürüm geçmişi bulunamadı."
+    cur_t = parse_version_tuple(current_version)
+    rem_t = parse_version_tuple(remote_version) if (remote_version or "").strip() else ()
+    blocks: list[str] = []
+    for entry in entries:
+        ver = entry["version"]
+        vt = parse_version_tuple(ver)
+        badges: list[str] = []
+        if vt == cur_t:
+            badges.append("Kurulu Sürüm")
+        if rem_t and vt == rem_t and rem_t > cur_t:
+            badges.append("Yeni Sürüm")
+        badge_txt = f"  [{', '.join(badges)}]" if badges else ""
+        date_txt = f" ({entry['date']})" if entry.get("date") else ""
+        title_txt = f" — {entry['title']}" if entry.get("title") else ""
+        header = f"v{ver}{title_txt}{date_txt}{badge_txt}"
+        lines = [header]
+        for hl in entry.get("highlights") or []:
+            lines.append(f"  • {hl}")
+        blocks.append("\n".join(lines))
+    return ("\n" + ("─" * 52) + "\n").join(blocks)
+
+
+def render_changelog_markdown(entries: list[dict]) -> str:
+    """GitHub deposu için CHANGELOG.md içeriğini üretir."""
+    lines = [
+        "# Sürüm Geçmişi (Changelog)",
+        "",
+        "**PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.",
+        "Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.",
+        "",
+    ]
+    for entry in normalize_changelog_entries(entries):
+        ver = entry["version"]
+        date_str = entry.get("date") or ""
+        title_str = entry.get("title") or ""
+        heading = f"## v{ver}"
+        if title_str:
+            heading += f" — {title_str}"
+        if date_str:
+            heading += f" ({date_str})"
+        lines.append(heading)
+        lines.append("")
+        for hl in entry.get("highlights") or []:
+            lines.append(f"- {hl}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def upsert_changelog_entry(
+    changelog_path: str,
+    version: str,
+    notes: str = "",
+    title: str = "",
+    date_str: str = "",
+) -> list[dict]:
+    """changelog.json içinde belirtilen sürüm yoksa ekler ve güncel sürüm listesini döndürür."""
+    ver = (version or "").strip().lstrip("vV")
+    existing = load_local_changelog(changelog_path)
+    if not ver:
+        return existing
+
+    target_t = parse_version_tuple(ver)
+    already = any(parse_version_tuple(e["version"]) == target_t for e in existing)
+    if not already:
+        clean_notes = (notes or "").strip()
+        highlights = [s.strip() for s in re.split(r"\s*;\s*|\n+", clean_notes) if s.strip()]
+        if not highlights:
+            highlights = [f"v{ver} sürümü iyileştirmeleri ve hata düzeltmeleri."]
+        new_entry = {
+            "version": ver,
+            "date": date_str or datetime.now().strftime("%Y-%m-%d"),
+            "title": (title or "").strip() or f"v{ver} Güncellemesi",
+            "highlights": highlights,
+        }
+        existing.insert(0, new_entry)
+        existing.sort(key=lambda e: parse_version_tuple(e["version"]), reverse=True)
+        os.makedirs(os.path.dirname(os.path.abspath(changelog_path)), exist_ok=True)
+        with open(changelog_path, "w", encoding="utf-8") as f:
+            json.dump(existing, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    return existing
 
 
 def parse_update_source_input(raw_value: str, default_branch: str = "main") -> dict[str, str]:
@@ -248,6 +420,13 @@ class RemoteUpdaterService:
         min_rt = str(manifest.get("min_runtime_version") or "2.2.0").strip()
         notes = str(manifest.get("notes") or manifest.get("release_notes") or "").strip()
         pub_at = str(manifest.get("published_at") or "").strip()
+        merged_hist = merge_release_histories(
+            manifest.get("release_history"),
+            load_local_changelog(),
+            remote_version=rem_ver,
+            remote_notes=notes,
+            remote_date=pub_at,
+        )
 
         if not is_newer_version(rem_ver, cur_ver):
             return UpdateCheckResult(
@@ -259,6 +438,7 @@ class RemoteUpdaterService:
                 min_runtime_version=min_rt,
                 source_label=source_label,
                 status_message=f"Uygulamanız güncel (v{cur_ver}).",
+                release_history=merged_hist,
             )
 
         patch_raw = str(manifest.get("patch_url") or "").strip()
@@ -283,6 +463,7 @@ class RemoteUpdaterService:
                 min_runtime_version=min_rt,
                 source_label=source_label,
                 status_message=f"Yeni sürüm bulundu: v{rem_ver} (Hızlı Kod Güncellemesi)",
+                release_history=merged_hist,
             )
 
         if inst_raw:
@@ -300,6 +481,7 @@ class RemoteUpdaterService:
                 min_runtime_version=min_rt,
                 source_label=source_label,
                 status_message=f"Yeni sürüm bulundu: v{rem_ver} (Tam Kurulum Güncellemesi)",
+                release_history=merged_hist,
             )
 
         raise RuntimeError(
@@ -315,6 +497,13 @@ class RemoteUpdaterService:
         pub_at = str(rel.get("published_at") or "").strip()
         if not rem_ver:
             raise RuntimeError("GitHub Releases üzerinde yayınlanmış bir sürüm etiketi bulunamadı.")
+        merged_hist = merge_release_histories(
+            None,
+            load_local_changelog(),
+            remote_version=rem_ver,
+            remote_notes=notes,
+            remote_date=pub_at,
+        )
 
         if not is_newer_version(rem_ver, APP_VERSION):
             return UpdateCheckResult(
@@ -325,6 +514,7 @@ class RemoteUpdaterService:
                 published_at=pub_at,
                 source_label=f"GitHub ({repo})",
                 status_message=f"Uygulamanız güncel (v{APP_VERSION}).",
+                release_history=merged_hist,
             )
 
         assets = rel.get("assets") or []
@@ -343,6 +533,7 @@ class RemoteUpdaterService:
                 published_at=pub_at,
                 source_label=f"GitHub Releases ({repo})",
                 status_message=f"Yeni sürüm bulundu: v{rem_ver}",
+                release_history=merged_hist,
             )
         if exe_asset:
             return UpdateCheckResult(
@@ -356,6 +547,7 @@ class RemoteUpdaterService:
                 published_at=pub_at,
                 source_label=f"GitHub Releases ({repo})",
                 status_message=f"Yeni sürüm bulundu: v{rem_ver} (Tam Kurulum)",
+                release_history=merged_hist,
             )
         # Release etiketi var ama asset eklenmemişse doğrudan tag/branch kaynak zipball kullan
         tag_name = str(rel.get("tag_name") or branch).strip()
@@ -370,6 +562,7 @@ class RemoteUpdaterService:
             published_at=pub_at,
             source_label=f"GitHub ({repo})",
             status_message=f"Yeni sürüm bulundu: v{rem_ver}",
+            release_history=merged_hist,
         )
 
     def check_for_updates(self, timeout: float = 12.0) -> UpdateCheckResult:
@@ -714,6 +907,9 @@ def build_release_update_artifacts(
         raise FileNotFoundError(f"pdf_editor paket klasörü bulunamadı: {pkg_src}")
 
     os.makedirs(out_dir, exist_ok=True)
+    changelog_p = os.path.join(pkg_src, "config", "changelog.json")
+    hist_entries = upsert_changelog_entry(changelog_p, version, notes=notes)
+
     zip_name = "guncelleme_paketi.zip"
     zip_out = os.path.join(out_dir, zip_name)
 
@@ -742,6 +938,7 @@ def build_release_update_artifacts(
             "patch_url": patch_url_override or patch_rel,
             "patch_sha256": patch_sha,
             "patch_size": patch_size,
+            "release_history": hist_entries[:25],
         }
         if installer_exe_path and os.path.isfile(installer_exe_path):
             m["installer_url"] = installer_url_override or inst_rel
@@ -772,4 +969,5 @@ def build_release_update_artifacts(
         "root_manifest": root_manifest,
         "out_manifest": out_manifest,
         "manifest": manifest,
+        "changelog_entries": hist_entries,
     }

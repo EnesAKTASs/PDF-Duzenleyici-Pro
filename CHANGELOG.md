@@ -1,0 +1,50 @@
+# Sürüm Geçmişi (Changelog)
+
+**PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
+Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
+
+## v3.1.1 — Sürüm Geçmişi & Güncelleme Merkezi Geliştirmesi (2026-12-15)
+
+- Uygulama içi Uzaktan Güncelleme Merkezi penceresine tüm geçmiş sürümleri kronolojik olarak listeleyen 'Sürüm Geçmişi' sekmesi eklendi.
+- Kurulu sürüm ve varsa yeni çıkacak sürüm rozetlerle ([Kurulu], [Yeni]) işaretlenerek geçmişten bugüne tüm yeniliklerin tek yerden okunması sağlandı.
+- update_manifest.json içine uzak sürüm geçmişi (release_history) eklendi; eski sürüm kullanan kullanıcılar da güncellemeyi indirmeden önce tüm sürüm notlarını görebilir.
+- GitHub deposuna kapsamlı README.md ve CHANGELOG.md sürüm günlüğü eklendi; guncelleme_yayinla.py aracı her yeni sürümde bu dosyaları otomatik günceller.
+
+## v3.1.0 — Ofis & Resmî Güç (Form, İmza, Kaşe, Snapshot, Sansür) (2026-12-15)
+
+- Etkileşimli PDF Form Doldurma (AcroForm): Metin, onay kutusu (CheckBox), radyo düğmesi ve açılır liste (ComboBox/ListBox) alanlarını algılama, 'Form Doldur' modu vurgusu ve Ctrl+Z / Ctrl+Y destekli yerinde düzenleme.
+- Şeffaf El Yazısı İmzası: İmza Defteri üzerinden siyah/lacivert/kırmızı imza çizme veya kâğıda atılmış tarama/fotoğraf imzanın arka planını otomatik temizleyip kalıcı şeffaf PNG olarak kaydetme.
+- Türkçe Resmî Kaşeler ve Görsel/Logo Ekleme: ONAYLANDI, TASLAK, GİZLİ, KOPYA, İNCELENDİ, ACİL, ÖDENDİ kaşeleri ile tarihli özel damgalar ve PNG/JPG/BMP/WEBP logoları 4 sayfa rotasyonunda (0°/90°/180°/270°) dik yerleştirme, sürükleyip taşıma ve sağ-alt köşeden boyutlandırma.
+- 300 DPI Bölge Kırpma (Snapshot): Seçilen belge alanını 300 DPI netliğinde kesip doğrudan Windows panosuna kopyalama ve önizleme çubuğundan tek tıkla PNG olarak kaydetme.
+- Kalıcı Sansürleme (Redaction), Düzleştirme (Flatten) & Meta Veri Temizliği: Altındaki metin ve görsel piksellerini kalıcı yok eden sansürleme (bölgesel kutu veya seçim çubuğundan ⬛ Sansür), form/imza/notları sayfa içeriğine kalıcı gömen Tümünü Düzleştir aracı (çok sayfalı Ctrl+Z/Y destekli) ve belge meta verilerini silme.
+
+## v3.0.0 — Temel Altyapı & Akıcılık (2026-12-14)
+
+- Birleşik Global Geri Al / Yinele (Ctrl+Z / Ctrl+Y): Kalem çizimleri, geometrik şekiller, vurgu/altını çiz, yapışkan not, metin kutusu, silgi, sayfa döndürme ve metin düzenleme işlemleri için tek ortak geçmiş yığını eklendi.
+- Okuma Oturumu & Son Açılan Dosyalar: Tüm PDF sekmelerinde kalınan sayfa, yakınlaştırma ve okuma temasını hatırlama; Dosya menüsünde Son Açılan Dosyalar listesi eklendi.
+- Şifreli PDF Desteği: Parolalı PDF belgelerini maskeli şifre penceresiyle açma ve Ctrl+S kaydında şifrelemeyi koruyarak kaydetme sağlandı.
+- Tek Örnek Çalışma (Single-Instance IPC): Dışarıdan yeni bir PDF açıldığında ikinci pencere yerine açık uygulamanın içinde yeni sekmede açılması sağlandı.
+- Hızlandırma & Modüler Mimari: Matris tabanlı hızlı küçük resim üretimi, sayfa düzenleme önbelleği ve 6 parçalı yeni pdf_editor/ui/reader/ modüler yapısı kuruldu.
+
+## v2.3.0 — OCR Yenilemesi, Araçlar & Net Görev Çubuğu İkonu (2026-12-14)
+
+- WinRT OCR Motoru Baştan Aşağı İyileştirildi: Parantez/UTF-8 rawdict çökme hatası giderildi; 220 DPI kontrast artırma, ters/yan taranmış sayfalar için otomatik yön algılama ve tek satır/karakter seçimi eklendi.
+- Araçlar Penceresi İyileştirmesi: Araçlar penceresinin her zaman en önde açılması ve okuyucuda açık PDF varsa Görsel Sayfa Düzenleme sekmesine otomatik yüklenmesi sağlandı.
+- Yüksek Çözünürlüklü İkon: 4x LANCZOS çoklu çözünürlüklü app_logo.ico üretimi ile Windows görev çubuğu ikonu keskinleştirildi.
+
+## v2.2.2 — Durum Çubuğu Güncellemesi (2026-12-13)
+
+- Alt durum çubuğuna soluk 'Design by EA and Antigravity' imzası eklendi ve uzaktan güncelleme akışı canlı test edildi.
+
+## v2.2.1 — Dosya Açılır Menüsü, Duyarlı Şerit & GitHub Güncelleme Altyapısı (2026-12-13)
+
+- Dosya Menüsü: Aç, Kaydet ve Farklı Kaydet işlemleri sol üstteki aşağı doğru genişleyen Dosya açılır menüsünde toplandı.
+- Duyarlı İkonlu Şerit (Ribbon): Dar pencerelerde sekmelerin birbirine girmesini önleyen otomatik taşma düzeni ve ikonlu sekme başlıkları eklendi.
+- GitHub Uzaktan Güncelleme Altyapısı: EnesAKTASs/PDF-Duzenleyici-Pro deposu üzerinden ~250 KB'lık hızlı kod katmanı ve SHA-256 doğrulamalı tek tıkla güncelleme akışı kuruldu.
+
+## v2.2.0 — Klasik Sekmeli Arayüz, Çalışma Paneli, Araçlar & AI Çeviri (2026-12-13)
+
+- Modern Şerit Üst Menü & Çoklu Sekme: Giriş, Yorum & Not, Çizim & Şekil ve Görünüm sekmeleri, çoklu PDF sekmeleri ve sağ alt gezinme/sayfa döndürme kontrolleri eklendi.
+- Çizim, Not & Doğrudan Metin Düzenleme: Geometrik şekiller, ok çeşitleri, kaligrafi kalem ucu, kenardan sürüklenebilir/boyutlandırılabilir Metin Kutusu, modern Yapışkan Not, tıklanabilir içindekiler/web bağlantıları ve orijinal font algılamalı Doğrudan Metin Düzenleme eklendi.
+- Çalışma Paneli & OCR / Dönüştürücü Araçları: Kişisel Çalışma Not Defteri dışa aktarma, Windows yerleşik OCR ile taranmış PDF metinleştirme, PDF Birleştirme/Sıkıştırma/Filigran/Sayfa Düzenleme, Office ↔ PDF ve JPG/JPEG/PNG ↔ PDF dönüştürücü araçları eklendi.
+- Hibrit Yapay Zekâ Çeviri & Kurulum: Seçili metinde anlık çeviri balonu ve vurgula/altını çiz/üstü çizili hızlı aksiyonlar, Google Gemini / OpenAI uyumlu / yerel Ollama desteği, SQLite önbelleği ve tek tıkla Windows kurulum sihirbazı (.exe) hazırlandı.
