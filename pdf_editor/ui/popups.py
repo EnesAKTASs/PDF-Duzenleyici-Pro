@@ -690,6 +690,7 @@ class SelectionToolbarPopup(ctk.CTkFrame):
         on_toggle_auto=None,
         auto_enabled: bool = True,
         on_edit_text=None,
+        on_redact=None,
     ):
         super().__init__(
             master,
@@ -792,6 +793,8 @@ class SelectionToolbarPopup(ctk.CTkFrame):
             ("Üstünü Çiz", "#FEE2E2", "#FECACA", "#991B1B", lambda: self._emit_markup("strikeout"), "Metnin üstünü çiz", 68),
             ("📌 Not", COLORS["honey_bg"], COLORS["honey_hover"], COLORS["honey_text"], on_sticky, "Seçim sonuna yapışkan not ekle", 58),
         ]
+        if on_redact is not None:
+            other_specs.append(("⬛ Sansür", "#F3F4F6", "#FCA5A5", "#7F1D1D", on_redact, "Seçili metni ve altındaki bilgiyi kalıcı olarak sansürle", 68))
         for label, bg, hov, fg, cmd, tip, w in other_specs:
             btn = ctk.CTkButton(
                 self,
@@ -828,7 +831,8 @@ class SelectionToolbarPopup(ctk.CTkFrame):
             ModernTooltip(self.btn_auto_tr, "Metin seçer seçmez otomatik çeviri balonu açılsın mı? (Aç/Kapa)", position="top")
 
         self.update_idletasks()
-        bar_w = max(self.winfo_reqwidth(), 645 if on_edit_text is not None else 580)
+        min_w = 720 if (on_edit_text is not None and on_redact is not None) else (645 if on_edit_text is not None else 580)
+        bar_w = max(self.winfo_reqwidth(), min_w)
         bar_h = 36
         master_w = max(master.winfo_width(), 620)
         master_h = max(master.winfo_height(), 300)

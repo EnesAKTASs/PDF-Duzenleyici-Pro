@@ -564,6 +564,65 @@ class ReaderTranslationOcrMixin:
             detected_font_family=style.get("font_family", "Arial"),
         )
 
+    def _redact_current_selection(self, silent_confirm: bool = False):
+        """Seçili metin satırlarını altındaki PDF verileriyle birlikte kalıcı olarak sansürler (Ctrl+Z destekli)."""
+        if self.doc is None:
+            return
+        spans = list(self._last_sel_spans) if self._last_sel_spans else (
+            [self._last_sel_page_and_range] if self._last_sel_page_and_range is not None else []
+        )
+        if not spans:
+            return
+
+        rects_by_page: dict[int, list[tuple[float, float, float, float]]] = {}
+        for sel_p, lo, hi in spans:
+            pe = self._get_rendered_page_by_id(sel_p)
+            page_idx = pe["page_idx"] if pe is not None else (sel_p if 0 <= sel_p < self.total_pages else -1)
+            if not (0 <= page_idx < self.total_pages):
+                continue
+            pg = self.doc[page_idx]
+            raw_txt = self._get_cached_raw_text(page_idx, pg)
+            del pg
+            if not raw_txt[0]:
+                continue
+            lo_c = max(0, min(lo, len(raw_txt[0]) - 1))
+            hi_c = max(lo_c, min(hi, len(raw_txt[0]) - 1))
+            line_rects = build_line_selection_rects(raw_txt[0], lo_c, hi_c)
+            if line_rects:
+                rects_by_page.setdefault(page_idx, []).extend(line_rects)
+
+        if not rects_by_page:
+            return
+        if not silent_confirm:
+            ok = messagebox.askyesno(
+                "Kalıcı Sansürleme Onayı",
+                "Seçili metin kalıcı olarak sansürlenip altındaki gerçek PDF metin katmanı yok edilecektir.\n\nDevam edilsin mi?",
+            )
+            if not ok:
+                return
+
+        self._close_selection_toolbar()
+        pages_order = list(rects_by_page.keys())
+        before = self._capture_pages_for_history(pages_order, include_contents=True)
+        total_cnt = 0
+        for p_idx, r_list in rects_by_page.items():
+            total_cnt += redact_pdf_regions(self.doc, p_idx, r_list, fill_rgb=(0.0, 0.0, 0.0))
+        if total_cnt > 0:
+            after = self._capture_pages_for_history(pages_order, include_contents=True)
+            self._cmd_history.record("Metin sansürleme", before, after, clear_text=True)
+            self._clear_selection()
+            for p_idx in pages_order:
+                self._invalidate_page_cache(p_idx, clear_text=True)
+            self._mark_unsaved(True)
+            if len(pages_order) == 1:
+                self._refresh_single_rendered_page(pages_order[0])
+            else:
+                self.render_view()
+            self._refresh_right_panel_tabs()
+            self.status_label.configure(
+                text="✓ Seçili metin kalıcı olarak sansürlendi (Ctrl+S ile kaydedin veya Ctrl+Z ile geri alın)."
+            )
+
     def _copy_selected_text(self, _event=None):
         if self.selected_text:
             self.clipboard_clear()
@@ -1197,6 +1256,8 @@ class ReaderTranslationOcrMixin:
         self.bind("<F8>", lambda _e: self.toggle_right_panel())
         self.bind("<F11>", lambda _e: self.toggle_fullscreen())
         self.bind("<Escape>", self._on_escape_key)
+        self.bind("<Delete>", lambda _e: self.delete_selected_stamp() if not self._is_typing_in_input() else None)
+        self.bind("<BackSpace>", lambda _e: self.delete_selected_stamp() if not self._is_typing_in_input() else None)
         self.bind("<Control-plus>", lambda _e: self.zoom_in())
         self.bind("<Control-equal>", lambda _e: self.zoom_in())
         self.bind("<Control-minus>", lambda _e: self.zoom_out())
@@ -1213,6 +1274,10 @@ class ReaderTranslationOcrMixin:
             self._close_translation_popup()
         elif self._inline_edit_popup is not None:
             self._close_inline_text_editor()
+        elif getattr(self, "_widget_popup", None) is not None:
+            self._close_widget_editor()
+        elif getattr(self, "_snapshot_toast", None) is not None:
+            self._close_snapshot_toast()
         elif self._freetext_popup is not None:
             self._close_freetext_editor()
         elif self._sticky_popup is not None:

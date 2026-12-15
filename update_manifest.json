@@ -1,11 +1,11 @@
 {
-  "version": "3.0.0",
+  "version": "3.1.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-14 19:55 UTC",
-  "notes": "v3.0.0 Temel Altyapi & Akicilik: Birlesik Global Geri Al / Yinele (Ctrl+Z / Ctrl+Y tum not, metin, sekil, silgi, dondurme ve OCR islemleri icin), Dosya menusunde Son Acilan Dosyalar ve tum sekmeler icin kalinan sayfa/tema hatirlama, maskeli Sifreli PDF acma ve sifreyi koruyarak Ctrl+S kaydetme, Tek Ornek Calisma (Single-Instance) IPC altyapisi, hizlandirilmis kucuk resim uretimi ve 6 modullu yeni reader/ mimarisi.",
+  "published_at": "2026-12-15 18:52 UTC",
+  "notes": "v3.1.0 (Ofis & Resmi Guc): Etkilesimli PDF Form Doldurma (AcroForm + Ctrl+Z/Y); Seffaf El Yazisi Imzasi (cizim + kagit temizleme), 7 Turkce Kase ve Gorsel/Logo ekleme (tasima + koseden boyutlandirma); 300 DPI Bolge Kirpma (Pano/PNG); Kalici Sansurleme (Redaction), Duzlestirme (Flatten) ve Meta Veri Temizleme.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "a6a5639c1c957b1e5570eead2841b767672dd590df4459a60347f426e78e2934",
-  "patch_size": 329692,
+  "patch_sha256": "a3cd1052383b8046f48252a343e630bbf0a83f6474b4798b7cef5209bdc14763",
+  "patch_size": 352803,
   "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
   "installer_sha256": "b3a880c3ae7be915847b159818aa8d56812ca1b1624bec080126198430a5236c",
   "installer_size": 77238272

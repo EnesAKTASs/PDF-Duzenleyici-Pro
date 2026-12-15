@@ -260,9 +260,20 @@ SHAPE_THICKNESS_PRESETS = [
     (8, "Kalın (8 pt)"),
 ]
 
+OFFICE_STAMP_PRESETS = [
+    ("approved", "ONAYLANDI", "#15803D", "Yeşil resmî onay damgası"),
+    ("draft", "TASLAK", "#D97706", "Turuncu taslak damgası"),
+    ("confidential", "GİZLİ", "#DC2626", "Kırmızı gizli belge damgası"),
+    ("copy", "KOPYA", "#2563EB", "Mavi kopya damgası"),
+    ("reviewed", "İNCELENDİ", "#7C3AED", "Mor inceleme damgası"),
+    ("urgent", "ACİL", "#BE123C", "Acil işlem damgası"),
+    ("paid", "ÖDENDİ", "#0F766E", "Turkuaz ödendi damgası"),
+]
+
 RIBBON_TAB_SPECS = [
     ("home", "Giriş"),
     ("comment", "Yorum & Not"),
+    ("forms", "Form & İmza"),
     ("draw", "Çizim & Şekil"),
     ("view", "Görünüm"),
 ]

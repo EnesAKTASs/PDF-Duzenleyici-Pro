@@ -40,6 +40,7 @@ from pdf_editor.core.annotations import (
     apply_modern_sticky_appearance,
     collect_document_annotations,
     collect_page_annotation_items,
+    create_image_stamp_annot,
     create_ink_annot,
     create_shape_annot,
     create_sticky_annot,
@@ -48,7 +49,9 @@ from pdf_editor.core.annotations import (
     delete_annot_by_xref,
     extract_page_annotations,
     extract_page_links,
+    extract_page_stamps,
     find_ink_at,
+    flatten_document_annotations,
     flush_sticky_cache_to_doc,
     format_annotations_export,
     inspect_inline_text_style,
@@ -56,13 +59,29 @@ from pdf_editor.core.annotations import (
     mutate_page,
     offset_page_annotations,
     offset_page_links,
+    offset_page_stamps,
+    redact_pdf_regions,
+    render_text_stamp_rgba,
     replace_pdf_text_inline,
+    resize_annot_to_canvas_rect,
+    scrub_document_metadata,
     upsert_freetext_annot,
+)
+from pdf_editor.core.forms import (
+    apply_widget_value,
+    extract_page_widgets,
+    offset_page_widgets,
 )
 from pdf_editor.core.history import (
     DocumentCommandHistory,
     PageSnapshot,
+    capture_catalog_acro_state,
     capture_page_snapshot,
+)
+from pdf_editor.core.signatures import (
+    SignatureStore,
+    capture_page_snapshot_pil,
+    copy_pil_image_to_clipboard,
 )
 from pdf_editor.core.ocr_engine import (
     apply_ocr_results_to_pdf_doc,
@@ -105,6 +124,12 @@ from pdf_editor.services.translator import (
     trigger_cancel_event,
 )
 from pdf_editor.ui.icons import apply_crisp_window_icon, create_modern_icons
+from pdf_editor.ui.office_popups import (
+    InlineWidgetEditorPopup,
+    SignaturePadDialog,
+    SnapshotToastPopup,
+    StampPickerDialog,
+)
 from pdf_editor.ui.popups import (
     FindBarWidget,
     FreeTextEditorPopup,

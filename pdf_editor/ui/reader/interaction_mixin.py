@@ -35,8 +35,38 @@ class ReaderInteractionMixin:
         near_tb = abs(cy - ay0) <= tol or abs(cy - ay1) <= tol
         return near_lr or near_tb
 
+    @staticmethod
+    def _find_stamp_at(p_entry: dict, cx: float, cy: float) -> dict | None:
+        for st in reversed(p_entry.get("stamp_annots", ())):
+            ax0, ay0, ax1, ay1 = st["rect"]
+            if (ax0 - 6) <= cx <= (ax1 + 6) and (ay0 - 6) <= cy <= (ay1 + 6):
+                return st
+        return None
+
+    @staticmethod
+    def _hit_corner_resize(rect: tuple[float, float, float, float], cx: float, cy: float, tol: float = 11.0) -> bool:
+        _, _, ax1, ay1 = rect
+        return abs(cx - ax1) <= tol and abs(cy - ay1) <= tol
+
+    @staticmethod
+    def _find_widget_at(p_entry: dict, cx: float, cy: float) -> dict | None:
+        for wf in p_entry.get("widget_fields", ()):
+            if wf.get("readonly"):
+                continue
+            wx0, wy0, wx1, wy1 = wf["rect"]
+            if (wx0 - 2.0) <= cx <= (wx1 + 2.0) and (wy0 - 2.0) <= cy <= (wy1 + 2.0):
+                return wf
+        return None
+
     def _on_canvas_hover(self, event):
-        if self._active_stroke is not None or self._active_shape is not None or self._erasing_drag or self._drag_annot is not None or self._is_panning:
+        if (
+            self._active_stroke is not None
+            or self._active_shape is not None
+            or self._active_crop_box is not None
+            or self._erasing_drag
+            or self._drag_annot is not None
+            or self._is_panning
+        ):
             return
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
@@ -46,6 +76,8 @@ class ReaderInteractionMixin:
         hover_rect = None
         hover_color = "#3B82F6"
         hover_is_ft = False
+        hover_is_stamp = False
+        hover_is_widget = False
         hovered_link = None
         if self._space_pan_down:
             new_cursor = "fleur"
@@ -53,8 +85,12 @@ class ReaderInteractionMixin:
             new_cursor = "circle" if self.pen_eraser_mode else "pencil"
         elif self.interaction_mode == "shape":
             new_cursor = "circle" if self.pen_eraser_mode else "tcross"
-        elif self.interaction_mode == "freetext":
+        elif self.interaction_mode in ("freetext", "stamp_place"):
             new_cursor = "tcross"
+        elif self.interaction_mode in ("snapshot", "redact"):
+            new_cursor = "crosshair"
+        elif self.interaction_mode == "form":
+            new_cursor = "hand2"
         elif self.interaction_mode == "sticky":
             new_cursor = "plus"
         else:
@@ -64,13 +100,21 @@ class ReaderInteractionMixin:
             p_entry = self._rendered_pages[p_idx]
             if self.interaction_mode in ("pen", "shape"):
                 if self.pen_eraser_mode:
-                    hit_ink = find_ink_at(p_entry, cx, cy)
+                    hit_ink = find_ink_at(p_entry, cx, cy) or self._find_stamp_at(p_entry, cx, cy)
                     if hit_ink is not None:
                         hovered_xref = hit_ink["xref"]
                         hover_rect = hit_ink["rect"]
                         hover_color = "#DC2626"
                         new_cursor = "hand2"
-            elif self.interaction_mode != "edit_text":
+            elif self.interaction_mode == "form":
+                hit_wf = self._find_widget_at(p_entry, cx, cy)
+                if hit_wf is not None:
+                    hovered_xref = hit_wf["xref"]
+                    hover_rect = hit_wf["rect"]
+                    hover_color = "#4F46E5"
+                    hover_is_widget = True
+                    new_cursor = "hand2"
+            elif self.interaction_mode not in ("edit_text", "snapshot", "redact", "stamp_place"):
                 hit_st = self._find_sticky_at(p_entry, cx, cy)
                 if hit_st is not None:
                     hovered_xref = hit_st["xref"]
@@ -84,12 +128,31 @@ class ReaderInteractionMixin:
                         hover_rect = hit_ft["rect"]
                         hover_color = "#0284C7"
                         hover_is_ft = True
-                        new_cursor = "fleur" if self._hit_freetext_border(hit_ft["rect"], cx, cy) else "hand2"
-                    elif self.interaction_mode == "select":
-                        hit_lnk = self._find_link_at(p_entry, cx, cy)
-                        if hit_lnk is not None:
-                            hovered_link = (p_entry["page_idx"], hit_lnk["rect"], hit_lnk.get("label", ""))
-                            new_cursor = "hand2"
+                        if self._hit_corner_resize(hit_ft["rect"], cx, cy):
+                            new_cursor = "size_nw_se"
+                        else:
+                            new_cursor = "fleur" if self._hit_freetext_border(hit_ft["rect"], cx, cy) else "hand2"
+                    else:
+                        hit_sp = self._find_stamp_at(p_entry, cx, cy)
+                        if hit_sp is not None:
+                            hovered_xref = hit_sp["xref"]
+                            hover_rect = hit_sp["rect"]
+                            hover_color = "#0891B2"
+                            hover_is_stamp = True
+                            new_cursor = "size_nw_se" if self._hit_corner_resize(hit_sp["rect"], cx, cy) else "fleur"
+                        elif self.interaction_mode == "select":
+                            hit_wf = self._find_widget_at(p_entry, cx, cy)
+                            if hit_wf is not None:
+                                hovered_xref = hit_wf["xref"]
+                                hover_rect = hit_wf["rect"]
+                                hover_color = "#4F46E5"
+                                hover_is_widget = True
+                                new_cursor = "hand2"
+                            else:
+                                hit_lnk = self._find_link_at(p_entry, cx, cy)
+                                if hit_lnk is not None:
+                                    hovered_link = (p_entry["page_idx"], hit_lnk["rect"], hit_lnk.get("label", ""))
+                                    new_cursor = "hand2"
 
         self._set_canvas_cursor(new_cursor)
 
@@ -98,28 +161,28 @@ class ReaderInteractionMixin:
             self._last_hover_xref = hovered_xref
             if hover_rect is not None:
                 hx0, hy0, hx1, hy1 = hover_rect
+                show_handles = hover_is_ft or hover_is_stamp
                 self.canvas.create_rectangle(
                     hx0 - 4,
                     hy0 - 4,
                     hx1 + 4,
                     hy1 + 4,
                     outline=hover_color,
-                    width=1.8 if hover_is_ft else 1.5,
-                    dash=(5, 3) if hover_is_ft else (4, 3),
+                    width=1.8 if (show_handles or hover_is_widget) else 1.5,
+                    dash=(5, 3) if show_handles else (4, 3),
                     tags="annot_hover",
                 )
-                if hover_is_ft:
-                    for kx, ky in ((hx0 - 4, hy0 - 4), (hx1 + 4, hy0 - 4), (hx0 - 4, hy1 + 4), (hx1 + 4, hy1 + 4)):
+                if show_handles:
+                    for kx, ky in ((hx0 - 4, hy0 - 4), (hx1 + 4, hy0 - 4), (hx0 - 4, hy1 + 4)):
                         self.canvas.create_rectangle(
-                            kx - 3,
-                            ky - 3,
-                            kx + 3,
-                            ky + 3,
-                            fill="#FFFFFF",
-                            outline=hover_color,
-                            width=1.5,
-                            tags="annot_hover",
+                            kx - 3, ky - 3, kx + 3, ky + 3,
+                            fill="#FFFFFF", outline=hover_color, width=1.5, tags="annot_hover",
                         )
+                    # Sağ-alt köşe: etkileşimli yeniden boyutlandırma tutamacı
+                    self.canvas.create_rectangle(
+                        hx1 - 2, hy1 - 2, hx1 + 8, hy1 + 8,
+                        fill=hover_color, outline="#FFFFFF", width=1.5, tags="annot_hover",
+                    )
 
         hover_link_sig = (hovered_link[0], hovered_link[1]) if hovered_link is not None else None
         if hover_link_sig != self._last_hover_link:
@@ -291,8 +354,12 @@ class ReaderInteractionMixin:
             self._set_canvas_cursor("circle" if self.pen_eraser_mode else "pencil")
         elif self.interaction_mode == "shape":
             self._set_canvas_cursor("circle" if self.pen_eraser_mode else "tcross")
-        elif self.interaction_mode == "freetext":
+        elif self.interaction_mode in ("freetext", "stamp_place"):
             self._set_canvas_cursor("tcross")
+        elif self.interaction_mode in ("snapshot", "redact"):
+            self._set_canvas_cursor("crosshair")
+        elif self.interaction_mode == "form":
+            self._set_canvas_cursor("hand2")
         elif self.interaction_mode == "sticky":
             self._set_canvas_cursor("plus")
         else:
@@ -311,13 +378,42 @@ class ReaderInteractionMixin:
             self._clear_selection()
             self._close_sticky_popup()
             self._close_freetext_editor()
+            self._close_widget_editor()
             return
 
         p_entry = self._rendered_pages[p_idx]
 
+        if self.interaction_mode == "stamp_place":
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            self._close_widget_editor()
+            self._close_selection_toolbar()
+            self._place_pending_stamp_at(p_entry, cx, cy)
+            return
+
+        if self.interaction_mode in ("snapshot", "redact"):
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            self._close_widget_editor()
+            self._close_selection_toolbar()
+            self._start_crop_box(self.interaction_mode, p_entry, cx, cy)
+            return
+
+        if self.interaction_mode == "form":
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            self._close_selection_toolbar()
+            hit_wf = self._find_widget_at(p_entry, cx, cy)
+            if hit_wf is not None:
+                self._activate_widget(p_entry, hit_wf, event)
+            else:
+                self._close_widget_editor()
+            return
+
         if self.interaction_mode == "pen":
             self._close_sticky_popup()
             self._close_freetext_editor()
+            self._close_widget_editor()
             self._close_selection_toolbar()
             if self.pen_eraser_mode:
                 self._erasing_drag = True
@@ -329,6 +425,7 @@ class ReaderInteractionMixin:
         if self.interaction_mode == "shape":
             self._close_sticky_popup()
             self._close_freetext_editor()
+            self._close_widget_editor()
             self._close_selection_toolbar()
             if self.pen_eraser_mode:
                 self._erasing_drag = True
@@ -338,6 +435,7 @@ class ReaderInteractionMixin:
             return
 
         if self.interaction_mode == "sticky":
+            self._close_widget_editor()
             hit_sticky = self._find_sticky_at(p_entry, cx, cy)
             if hit_sticky is not None:
                 self._close_freetext_editor()
@@ -350,11 +448,13 @@ class ReaderInteractionMixin:
         if self.interaction_mode == "edit_text":
             self._close_sticky_popup()
             self._close_freetext_editor()
+            self._close_widget_editor()
             self._close_inline_text_editor()
             self._handle_edit_text_click(p_idx, p_entry, cx, cy)
             return
 
         if self.interaction_mode == "freetext":
+            self._close_widget_editor()
             hit_sticky = self._find_sticky_at(p_entry, cx, cy)
             if hit_sticky is not None:
                 self._close_freetext_editor()
@@ -364,10 +464,13 @@ class ReaderInteractionMixin:
             hit_ft = self._find_freetext_at(p_entry, cx, cy)
             if hit_ft is not None:
                 ax0, ay0, ax1, ay1 = hit_ft["rect"]
+                is_resz = self._hit_corner_resize(hit_ft["rect"], cx, cy)
                 self._drag_annot = {
                     "kind": "freetext",
+                    "action": "resize" if is_resz else "move",
                     "page_idx": p_entry["page_idx"],
                     "annot": hit_ft,
+                    "orig_rect": (ax0, ay0, ax1, ay1),
                     "start_cx": cx,
                     "start_cy": cy,
                     "offset_x": cx - ax0,
@@ -382,16 +485,20 @@ class ReaderInteractionMixin:
             self._open_freetext_editor(p_entry, cx, cy, event.x_root, event.y_root, existing_ft=None)
             return
 
-        # Metin Seç modunda: Yapışkan Not veya Metin Kutusu üzerinde basıldıysa tıklama=aç, sürükleme=taşı
+        # Metin Seç modunda: Yapışkan Not, Metin Kutusu, Damga/İmza veya Form alanı etkileşimi
+        self._close_widget_editor()
         hit_sticky = self._find_sticky_at(p_entry, cx, cy)
         if hit_sticky is not None:
             self._clear_selection()
             self._close_freetext_editor()
+            self._selected_stamp_ref = None
             ax0, ay0, ax1, ay1 = hit_sticky["rect"]
             self._drag_annot = {
                 "kind": "sticky",
+                "action": "move",
                 "page_idx": p_entry["page_idx"],
                 "annot": hit_sticky,
+                "orig_rect": (ax0, ay0, ax1, ay1),
                 "start_cx": cx,
                 "start_cy": cy,
                 "offset_x": cx - ax0,
@@ -408,11 +515,15 @@ class ReaderInteractionMixin:
         if hit_ft is not None:
             self._clear_selection()
             self._close_sticky_popup()
+            self._selected_stamp_ref = None
             ax0, ay0, ax1, ay1 = hit_ft["rect"]
+            is_resz = self._hit_corner_resize(hit_ft["rect"], cx, cy)
             self._drag_annot = {
                 "kind": "freetext",
+                "action": "resize" if is_resz else "move",
                 "page_idx": p_entry["page_idx"],
                 "annot": hit_ft,
+                "orig_rect": (ax0, ay0, ax1, ay1),
                 "start_cx": cx,
                 "start_cy": cy,
                 "offset_x": cx - ax0,
@@ -425,6 +536,42 @@ class ReaderInteractionMixin:
             }
             return
 
+        hit_sp = self._find_stamp_at(p_entry, cx, cy)
+        if hit_sp is not None:
+            self._clear_selection()
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            ax0, ay0, ax1, ay1 = hit_sp["rect"]
+            is_resz = self._hit_corner_resize(hit_sp["rect"], cx, cy)
+            self._selected_stamp_ref = (p_entry["page_idx"], hit_sp["xref"])
+            self._drag_annot = {
+                "kind": "stamp",
+                "action": "resize" if is_resz else "move",
+                "page_idx": p_entry["page_idx"],
+                "annot": hit_sp,
+                "orig_rect": (ax0, ay0, ax1, ay1),
+                "start_cx": cx,
+                "start_cy": cy,
+                "offset_x": cx - ax0,
+                "offset_y": cy - ay0,
+                "w": max(20.0, ax1 - ax0),
+                "h": max(14.0, ay1 - ay0),
+                "root_x": event.x_root,
+                "root_y": event.y_root,
+                "moved": False,
+            }
+            return
+
+        hit_wf = self._find_widget_at(p_entry, cx, cy)
+        if hit_wf is not None:
+            self._clear_selection()
+            self._close_sticky_popup()
+            self._close_freetext_editor()
+            self._selected_stamp_ref = None
+            self._activate_widget(p_entry, hit_wf, event)
+            return
+
+        self._selected_stamp_ref = None
         self._close_sticky_popup()
         self._close_freetext_editor()
         self._press_pos = (cx, cy, event.x_root, event.y_root)
@@ -692,7 +839,7 @@ class ReaderInteractionMixin:
             messagebox.showerror("Hata", f"Şekil eklenemedi:\n{e}")
 
     def _erase_ink_at(self, p_entry: dict, cx: float, cy: float) -> bool:
-        hit_ink = find_ink_at(p_entry, cx, cy)
+        hit_ink = find_ink_at(p_entry, cx, cy) or self._find_stamp_at(p_entry, cx, cy)
         if hit_ink is None or self.doc is None:
             return False
         xref = hit_ink["xref"]
@@ -701,16 +848,382 @@ class ReaderInteractionMixin:
             before = self._capture_pages_for_history([page_idx], include_contents=False)
             delete_annot_by_xref(self.doc, page_idx, xref)
             after = self._capture_pages_for_history([page_idx], include_contents=False)
-            self._cmd_history.record("Çizim / işaret silme", before, after)
+            self._cmd_history.record("Çizim / damga silme", before, after)
             self._ink_undo_stack = [item for item in self._ink_undo_stack if item != (page_idx, xref)]
+            if self._selected_stamp_ref == (page_idx, xref):
+                self._selected_stamp_ref = None
             self._invalidate_page_cache(page_idx)
             self._mark_unsaved(True)
             self._refresh_single_rendered_page(page_idx)
             self._refresh_right_panel_tabs()
-            self.status_label.configure(text="✓ Çizim / şekil silindi (Ctrl+Z ile geri alınabilir).")
+            self.status_label.configure(text="✓ Çizim / damga silindi (Ctrl+Z ile geri alınabilir).")
             return True
         except Exception:
             return False
+
+    # ======================== 8c. v3.1 FORM, İMZA, DAMGA, SNAPSHOT & SANSÜR ========================
+    def _close_widget_editor(self):
+        if getattr(self, "_widget_popup", None) is not None:
+            try:
+                self._widget_popup.destroy()
+            except Exception:
+                pass
+            self._widget_popup = None
+
+    def _close_snapshot_toast(self):
+        if getattr(self, "_snapshot_toast", None) is not None:
+            try:
+                self._snapshot_toast.destroy()
+            except Exception:
+                pass
+            self._snapshot_toast = None
+
+    def open_signature_dialog(self):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce bir PDF belgesi açın.")
+            return
+
+        def _on_pick(rgba_im: Image.Image, lbl: str):
+            self._pending_stamp_payload = {"rgba": rgba_im, "kind": "signature", "label": lbl or "İmza"}
+            self.set_interaction_mode("stamp_place")
+
+        SignaturePadDialog(self, self._signature_store, on_select_rgba=_on_pick)
+
+    def open_stamp_dialog(self):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce bir PDF belgesi açın.")
+            return
+
+        def _on_pick(rgba_im: Image.Image, lbl: str):
+            self._pending_stamp_payload = {"rgba": rgba_im, "kind": "stamp", "label": lbl or "Damga"}
+            self.set_interaction_mode("stamp_place")
+
+        StampPickerDialog(self, on_select_rgba=_on_pick)
+
+    def insert_image_stamp_dialog(self):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce bir PDF belgesi açın.")
+            return
+        path = filedialog.askopenfilename(
+            title="PDF Sayfasına Eklenecek Görsel / Logo Seçin",
+            filetypes=[("Görseller", "*.png *.jpg *.jpeg *.bmp *.webp")],
+        )
+        if not path:
+            return
+        try:
+            with Image.open(path) as im:
+                rgba = im.convert("RGBA")
+            self._pending_stamp_payload = {
+                "rgba": rgba,
+                "kind": "image",
+                "label": os.path.basename(path),
+            }
+            self.set_interaction_mode("stamp_place")
+        except Exception as err:
+            messagebox.showerror("Görsel Yükleme Hatası", f"Görsel açılamadı:\n{err}")
+
+    def _place_pending_stamp_at(self, p_entry: dict, cx: float, cy: float):
+        payload = self._pending_stamp_payload
+        if self.doc is None or not payload:
+            self.set_interaction_mode("select")
+            return
+        rgba: Image.Image = payload["rgba"]
+        kind: str = payload.get("kind", "signature")
+        label: str = payload.get("label", "İmza / Damga")
+        page_idx = p_entry["page_idx"]
+
+        # İmzayı veya görseli tıklanan noktanın merkezine orantılı PDF punto boyutunda yerleştir
+        dpt = pymupdf.Point(cx - p_entry["x"], cy - p_entry["y"]) * p_entry["inv_pix_mat"]
+        aspect = max(0.2, float(rgba.width) / max(1.0, float(rgba.height)))
+        if kind == "image":
+            target_w = 180.0
+        elif kind == "stamp":
+            target_w = 156.0
+        else:
+            target_w = 150.0
+        target_h = max(24.0, min(220.0, target_w / aspect))
+        if target_h > 140.0 and kind != "image":
+            target_h = 140.0
+            target_w = max(36.0, target_h * aspect)
+
+        disp_rect = pymupdf.Rect(
+            float(dpt.x) - target_w * 0.5,
+            float(dpt.y) - target_h * 0.5,
+            float(dpt.x) + target_w * 0.5,
+            float(dpt.y) + target_h * 0.5,
+        )
+        try:
+            before = self._capture_pages_for_history([page_idx], include_contents=False)
+            new_xref = create_image_stamp_annot(self.doc, page_idx, disp_rect, rgba, kind=kind, label=label)
+            after = self._capture_pages_for_history([page_idx], include_contents=False)
+            self._cmd_history.record(f"{label} ekleme", before, after)
+            self._selected_stamp_ref = (page_idx, new_xref)
+            self._pending_stamp_payload = None
+            self._commit_page_edit(page_idx)
+            self.set_interaction_mode("select")
+            self.status_label.configure(
+                text=f"✓ {label} eklendi (Sürükleyip taşıyabilir, sağ-alt köşeden boyutlandırabilir, Ctrl+Z ile geri alabilirsiniz)."
+            )
+        except Exception as err:
+            messagebox.showerror("Yerleştirme Hatası", f"Belgeye eklenemedi:\n{err}")
+
+    def delete_selected_stamp(self):
+        if self.doc is None or self._selected_stamp_ref is None:
+            return
+        page_idx, xref = self._selected_stamp_ref
+        if not (0 <= page_idx < self.total_pages):
+            self._selected_stamp_ref = None
+            return
+        try:
+            before = self._capture_pages_for_history([page_idx], include_contents=False)
+            delete_annot_by_xref(self.doc, page_idx, xref)
+            after = self._capture_pages_for_history([page_idx], include_contents=False)
+            self._cmd_history.record("İmza / Damga silme", before, after)
+            self._selected_stamp_ref = None
+            self.canvas.delete("annot_hover")
+            self._last_hover_xref = None
+            self._commit_page_edit(page_idx)
+            self.status_label.configure(text="✓ Seçili imza/damga silindi (Ctrl+Z ile geri alınabilir).")
+        except Exception:
+            self._selected_stamp_ref = None
+
+    def _activate_widget(self, p_entry: dict, wf: dict, event=None):
+        if self.doc is None:
+            return
+        page_idx = p_entry["page_idx"]
+        kind = wf["kind"]
+        xref = wf["xref"]
+
+        if kind in ("checkbox", "radio"):
+            is_checked = str(wf.get("value") or "").strip().lower() not in ("", "off", "false", "0")
+            next_bool = True if kind == "radio" else (not is_checked)
+            before = self._capture_pages_for_history([page_idx], include_contents=False)
+            ok, new_v = apply_widget_value(self.doc, page_idx, xref, next_bool)
+            if ok:
+                after = self._capture_pages_for_history([page_idx], include_contents=False)
+                self._cmd_history.record("Form seçimi", before, after)
+                self._commit_page_edit(page_idx)
+                self.status_label.configure(text=f"✓ Form alanı güncellendi ({wf.get('label') or 'Onay'}: {new_v}).")
+            return
+
+        if kind in ("text", "combobox", "listbox"):
+            self._close_widget_editor()
+            wx0, wy0, _wx1, wy1 = wf["rect"]
+            vx0 = self.canvas.canvasx(0)
+            vy0 = self.canvas.canvasy(0)
+            anchor_x = int(self.canvas.winfo_x() + (wx0 - vx0))
+            anchor_y = int(self.canvas.winfo_y() + (wy1 - vy0) + 6)
+            if event is not None:
+                anchor_x = int(event.x_root - self.winfo_rootx())
+                anchor_y = int(event.y_root - self.winfo_rooty() + 14)
+
+            def _commit(val_str: str):
+                before = self._capture_pages_for_history([page_idx], include_contents=False)
+                ok, _ = apply_widget_value(self.doc, page_idx, xref, val_str)
+                self._close_widget_editor()
+                if ok:
+                    after = self._capture_pages_for_history([page_idx], include_contents=False)
+                    self._cmd_history.record("Form alanı düzenleme", before, after)
+                    self._commit_page_edit(page_idx)
+                    self.status_label.configure(text=f"✓ Form alanı güncellendi: {wf.get('name') or 'Alan'}")
+
+            self._widget_popup = InlineWidgetEditorPopup(
+                self,
+                widget_info=wf,
+                anchor_x=anchor_x,
+                anchor_y=anchor_y,
+                on_commit=_commit,
+                on_close=self._close_widget_editor,
+            )
+
+    def _start_crop_box(self, mode: str, p_entry: dict, cx: float, cy: float):
+        self.canvas.delete("active_crop_preview")
+        px = max(p_entry["x"], min(cx, p_entry["x"] + p_entry["w"]))
+        py = max(p_entry["y"], min(cy, p_entry["y"] + p_entry["h"]))
+        self._active_crop_box = {
+            "mode": mode,
+            "page_idx": p_entry["page_idx"],
+            "x0": px,
+            "y0": py,
+            "x1": px,
+            "y1": py,
+        }
+
+    def _continue_crop_box(self, cx: float, cy: float):
+        box = self._active_crop_box
+        if box is None:
+            return
+        p_entry = self._get_rendered_page_by_id(box["page_idx"])
+        if p_entry is None:
+            return
+        px = max(p_entry["x"], min(cx, p_entry["x"] + p_entry["w"]))
+        py = max(p_entry["y"], min(cy, p_entry["y"] + p_entry["h"]))
+        box["x1"] = px
+        box["y1"] = py
+        self.canvas.delete("active_crop_preview")
+        rx0, ry0 = min(box["x0"], px), min(box["y0"], py)
+        rx1, ry1 = max(box["x0"], px), max(box["y0"], py)
+        is_red = box["mode"] == "redact"
+        self.canvas.create_rectangle(
+            rx0, ry0, rx1, ry1,
+            outline="#DC2626" if is_red else "#D97706",
+            width=2.2,
+            dash=(5, 3) if not is_red else None,
+            fill="#111827" if is_red else "#FEF3C7",
+            stipple="gray25",
+            tags="active_crop_preview",
+        )
+
+    def _finish_crop_box(self, skip_confirm: bool = False):
+        box = self._active_crop_box
+        self._active_crop_box = None
+        self.canvas.delete("active_crop_preview")
+        if box is None or self.doc is None:
+            return
+        rx0, ry0 = min(box["x0"], box["x1"]), min(box["y0"], box["y1"])
+        rx1, ry1 = max(box["x0"], box["x1"]), max(box["y0"], box["y1"])
+        if (rx1 - rx0) < 8.0 or (ry1 - ry0) < 8.0:
+            return
+        p_entry = self._get_rendered_page_by_id(box["page_idx"])
+        if p_entry is None:
+            return
+
+        if box["mode"] == "snapshot":
+            try:
+                snap_im = capture_page_snapshot_pil(self.doc, p_entry, rx0, ry0, rx1, ry1, dpi=300)
+                clip_ok = copy_pil_image_to_clipboard(snap_im)
+                self._show_snapshot_toast(snap_im, clip_ok)
+                self.set_interaction_mode("select")
+                self.status_label.configure(
+                    text=(
+                        f"✓ Bölge (300 DPI, {snap_im.width}×{snap_im.height} px) Windows panosuna kopyalandı."
+                        if clip_ok
+                        else f"✓ Bölge (300 DPI, {snap_im.width}×{snap_im.height} px) yakalandı."
+                    )
+                )
+            except Exception as err:
+                messagebox.showerror("Snapshot Hatası", f"Bölge görüntüsü yakalanamadı:\n{err}")
+            return
+
+        # Gerçek Kalıcı Sansürleme (Redaction)
+        page_idx = p_entry["page_idx"]
+        if not skip_confirm:
+            ok = messagebox.askyesno(
+                "Kalıcı Sansürleme Onayı",
+                f"Sayfa {page_idx + 1} üzerinde seçilen bölgenin altındaki tüm metin, çizgi ve görsel pikselleri kalıcı olarak sansürlenecektir.\n\nUygulansın mı?",
+            )
+            if not ok:
+                return
+        self._apply_canvas_redaction(p_entry, rx0, ry0, rx1, ry1)
+
+    def _apply_canvas_redaction(self, p_entry: dict, rx0: float, ry0: float, rx1: float, ry1: float):
+        page_idx = p_entry["page_idx"]
+        inv_mat = p_entry["inv_pix_mat"]
+        ox, oy = p_entry["x"], p_entry["y"]
+        p_tl = pymupdf.Point(rx0 - ox, ry0 - oy) * inv_mat
+        p_br = pymupdf.Point(rx1 - ox, ry1 - oy) * inv_mat
+        pg = self.doc[page_idx]
+        derot = pg.derotation_matrix
+        del pg
+        raw_rect = pymupdf.Rect(min(p_tl.x, p_br.x), min(p_tl.y, p_br.y), max(p_tl.x, p_br.x), max(p_tl.y, p_br.y)) * derot
+        before = self._capture_pages_for_history([page_idx], include_contents=True)
+        cnt = redact_pdf_regions(self.doc, page_idx, [raw_rect], fill_rgb=(0.0, 0.0, 0.0))
+        if cnt > 0:
+            after = self._capture_pages_for_history([page_idx], include_contents=True)
+            self._cmd_history.record("Kalıcı sansürleme", before, after, clear_text=True)
+            self._commit_page_edit(page_idx, clear_text=True)
+            self.set_interaction_mode("select")
+            self.status_label.configure(
+                text="✓ Bölge kalıcı olarak sansürlendi (Ctrl+S ile kaydedin veya yanlışsa Ctrl+Z ile geri alın)."
+            )
+
+    def _show_snapshot_toast(self, snap_img: Image.Image, clipboard_ok: bool):
+        self._close_snapshot_toast()
+
+        def _save_png(im: Image.Image):
+            base = os.path.splitext(os.path.basename(self.doc_path or "sayfa"))[0]
+            out_p = filedialog.asksaveasfilename(
+                title="Snapshot Görselini Kaydet",
+                defaultextension=".png",
+                initialfile=f"{base}_kesit.png",
+                filetypes=[("PNG Görseli", "*.png"), ("JPEG Görseli", "*.jpg")],
+            )
+            if not out_p:
+                return
+            try:
+                if out_p.lower().endswith((".jpg", ".jpeg")):
+                    im.convert("RGB").save(out_p, quality=95)
+                else:
+                    im.save(out_p, format="PNG")
+                self._close_snapshot_toast()
+                self.status_label.configure(text=f"✓ Snapshot kaydedildi: {os.path.basename(out_p)}")
+            except Exception as err:
+                messagebox.showerror("Kayıt Hatası", f"Görsel kaydedilemedi:\n{err}")
+
+        self._snapshot_toast = SnapshotToastPopup(
+            self,
+            snap_img=snap_img,
+            clipboard_ok=clipboard_ok,
+            on_save_png=_save_png,
+            on_close=self._close_snapshot_toast,
+        )
+
+    def flatten_current_document(self, silent_confirm: bool = False):
+        if self.doc is None or self.total_pages == 0:
+            messagebox.showinfo("Bilgi", "Önce açık bir PDF belgesi olmalıdır.")
+            return
+        if not silent_confirm:
+            ok = messagebox.askyesno(
+                "Değiştirilemez Hale Getir (Flatten)",
+                "Belgedeki tüm doldurulmuş form alanları, imzalar, damgalar, çizimler ve notlar doğrudan sayfa katmanına sabitlenecektir.\n\n"
+                "Bu sayede alıcılar form kutularını veya imzaları sonradan oynatamaz. Devam etmek istiyor musunuz?",
+            )
+            if not ok:
+                return
+        self._close_sticky_popup()
+        self._close_freetext_editor()
+        self._close_widget_editor()
+        self._close_selection_toolbar()
+        flush_sticky_cache_to_doc(self.doc, self.total_pages, self._sticky_cache)
+
+        page_indices = list(range(self.total_pages))
+        acro_before = capture_catalog_acro_state(self.doc)
+        before = self._capture_pages_for_history(page_indices, include_contents=True)
+        annot_cnt, widget_cnt = flatten_document_annotations(self.doc)
+        if annot_cnt == 0 and widget_cnt == 0:
+            messagebox.showinfo("Bilgi", "Belgede sabitlenecek aktif form alanı, imza veya not bulunamadı.")
+            return
+        self._sticky_cache.clear()
+        self._freetext_meta.clear()
+        self._selected_stamp_ref = None
+        acro_after = capture_catalog_acro_state(self.doc)
+        after = self._capture_pages_for_history(page_indices, include_contents=True)
+        self._cmd_history.record(
+            f"Sabitleme (Flatten: {annot_cnt + widget_cnt} öğe)",
+            before,
+            after,
+            clear_text=True,
+            catalog_acro_before=acro_before,
+            catalog_acro_after=acro_after,
+        )
+        for p_idx in page_indices:
+            self._invalidate_page_cache(p_idx, clear_text=True)
+        self._mark_unsaved(True)
+        self.render_view()
+        self._refresh_right_panel_tabs()
+        self.status_label.configure(
+            text=f"✓ {annot_cnt} anotasyon ve {widget_cnt} form alanı kalıcı olarak sabitlendi (Ctrl+S ile kaydedin)."
+        )
+
+    def scrub_current_metadata(self, silent: bool = False):
+        if self.doc is None:
+            return
+        cleared = scrub_document_metadata(self.doc)
+        self._mark_unsaved(True)
+        msg = f"✓ {cleared} adet gizli belge metadata / XMP alanı temizlendi (Ctrl+S ile kaydedin)." if cleared else "Belgede temizlenecek gizli metadata izi bulunamadı."
+        self.status_label.configure(text=msg)
+        if not silent:
+            messagebox.showinfo("Metadata Temizliği", msg)
 
     def _capture_pages_for_history(
         self, page_indices: list[int], *, include_contents: bool = False
@@ -1210,19 +1723,34 @@ class ReaderInteractionMixin:
             self._close_sticky_popup()
             self._close_freetext_editor()
             self.canvas.delete("annot_drag_preview")
-            nx0 = cx - drag["offset_x"]
-            ny0 = cy - drag["offset_y"]
-            self.canvas.create_rectangle(
-                nx0,
-                ny0,
-                nx0 + drag["w"],
-                ny0 + drag["h"],
-                outline="#D97706" if drag["kind"] == "sticky" else "#0284C7",
-                width=2,
-                dash=(4, 3),
-                tags="annot_drag_preview",
-            )
-            self.canvas.configure(cursor="fleur")
+            if drag.get("action") == "resize":
+                ox0, oy0, _ox1, _oy1 = drag["orig_rect"]
+                nx1 = max(ox0 + 24.0, cx)
+                ny1 = max(oy0 + 16.0, cy)
+                if bool(getattr(event, "state", 0) & 0x0001) and drag["w"] > 0 and drag["h"] > 0:
+                    ny1 = oy0 + (nx1 - ox0) * (drag["h"] / drag["w"])
+                drag["resize_rect"] = (ox0, oy0, nx1, ny1)
+                self.canvas.create_rectangle(
+                    ox0, oy0, nx1, ny1,
+                    outline="#0891B2" if drag["kind"] == "stamp" else "#0284C7",
+                    width=2,
+                    dash=(4, 3),
+                    tags="annot_drag_preview",
+                )
+                self.canvas.configure(cursor="size_nw_se")
+            else:
+                nx0 = cx - drag["offset_x"]
+                ny0 = cy - drag["offset_y"]
+                col = "#D97706" if drag["kind"] == "sticky" else ("#0891B2" if drag["kind"] == "stamp" else "#0284C7")
+                self.canvas.create_rectangle(
+                    nx0, ny0, nx0 + drag["w"], ny0 + drag["h"],
+                    outline=col, width=2, dash=(4, 3), tags="annot_drag_preview",
+                )
+                self.canvas.configure(cursor="fleur")
+            return
+
+        if self._active_crop_box is not None and self.interaction_mode in ("snapshot", "redact"):
+            self._continue_crop_box(cx, cy)
             return
 
         if self.interaction_mode == "pen":
@@ -1293,26 +1821,45 @@ class ReaderInteractionMixin:
                 try:
                     p_idx = p_entry["page_idx"]
                     before = self._capture_pages_for_history([p_idx], include_contents=False)
-                    move_annot_to_canvas_pos(
-                        self.doc,
-                        p_entry,
-                        drag["annot"]["xref"],
-                        cx - drag["offset_x"],
-                        cy - drag["offset_y"],
-                        drag["w"],
-                        drag["h"],
-                    )
+                    if drag.get("action") == "resize" and "resize_rect" in drag:
+                        rx0, ry0, rx1, ry1 = drag["resize_rect"]
+                        resize_annot_to_canvas_rect(
+                            self.doc, p_entry, drag["annot"]["xref"], rx0, ry0, rx1, ry1
+                        )
+                        op_lbl = "Anotasyon boyutlandırma"
+                        msg_ok = "✓ Boyut güncellendi (Ctrl+Z ile geri alınabilir)."
+                    else:
+                        move_annot_to_canvas_pos(
+                            self.doc,
+                            p_entry,
+                            drag["annot"]["xref"],
+                            cx - drag["offset_x"],
+                            cy - drag["offset_y"],
+                            drag["w"],
+                            drag["h"],
+                        )
+                        op_lbl = "Anotasyon taşıma"
+                        msg_ok = "✓ Anotasyon yeni konumuna taşındı (Ctrl+Z ile geri alınabilir)."
                     after = self._capture_pages_for_history([p_idx], include_contents=False)
-                    self._cmd_history.record("Anotasyon taşıma", before, after)
+                    self._cmd_history.record(op_lbl, before, after)
                     self._commit_page_edit(p_idx)
-                    self.status_label.configure(text="✓ Anotasyon yeni konumuna taşındı (Ctrl+Z ile geri alınabilir).")
+                    self.status_label.configure(text=msg_ok)
                 except Exception as e:
-                    messagebox.showerror("Hata", f"Anotasyon taşınamadı:\n{e}")
+                    messagebox.showerror("Hata", f"Anotasyon güncellenemedi:\n{e}")
             else:
                 if drag["kind"] == "sticky":
                     self._toggle_sticky_bubble(p_entry["page_idx"], drag["annot"], drag["root_x"], drag["root_y"])
-                else:
+                elif drag["kind"] == "freetext":
                     self._open_freetext_editor(p_entry, cx, cy, drag["root_x"], drag["root_y"], existing_ft=drag["annot"])
+                elif drag["kind"] == "stamp":
+                    self._selected_stamp_ref = (p_entry["page_idx"], drag["annot"]["xref"])
+                    self.status_label.configure(
+                        text=f"Seçildi: {drag['annot'].get('label', 'İmza / Damga')} (Taşıyabilir, sağ-alt köşeden büyütebilir veya Delete ile silebilirsiniz)."
+                    )
+            return
+
+        if self._active_crop_box is not None:
+            self._finish_crop_box()
             return
 
         if self.interaction_mode == "pen":
@@ -1462,6 +2009,7 @@ class ReaderInteractionMixin:
             on_toggle_auto=self._toggle_auto_translate,
             auto_enabled=bool(self.translation_config.data.get("auto_translate", False)),
             on_edit_text=self.open_inline_text_editor_for_selection,
+            on_redact=self._redact_current_selection,
         )
 
     def _toggle_auto_translate(self) -> bool:

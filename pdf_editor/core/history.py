@@ -37,6 +37,8 @@ class HistoryEntry:
     clear_text: bool = False
     layout_changed: bool = False
     approx_bytes: int = 0
+    catalog_acro_before: tuple[str, str | None] | None = None
+    catalog_acro_after: tuple[str, str | None] | None = None
 
 
 @dataclass
@@ -77,11 +79,12 @@ def capture_page_snapshot(
         rx = _parse_xref_ref(res_val)
         if rx is not None:
             extra_objs[rx] = doc.xref_object(rx)
-            fk, fv = doc.xref_get_key(rx, "Font")
-            if fk == "xref":
-                fx = _parse_xref_ref(fv)
-                if fx is not None:
-                    extra_objs[fx] = doc.xref_object(fx)
+            for sub_key in ("Font", "XObject", "ExtGState"):
+                fk, fv = doc.xref_get_key(rx, sub_key)
+                if fk == "xref":
+                    fx = _parse_xref_ref(fv)
+                    if fx is not None:
+                        extra_objs[fx] = doc.xref_object(fx)
 
     streams: dict[int, bytes] = {}
     if include_contents:
@@ -104,6 +107,32 @@ def capture_page_snapshot(
                 ap_x = _parse_xref_ref(ap_val)
                 if ap_x is not None:
                     annot_ap_streams[ap_x] = (doc.xref_object(ap_x), doc.xref_stream(ap_x))
+        except Exception:
+            pass
+    for w in pg.widgets() or ():
+        wx = w.xref
+        try:
+            annot_objs[wx] = doc.xref_object(wx)
+            p_cur = wx
+            for _ in range(4):
+                pk, pv = doc.xref_get_key(p_cur, "Parent")
+                if pk != "xref":
+                    break
+                px = _parse_xref_ref(pv)
+                if px is None or px in extra_objs:
+                    break
+                extra_objs[px] = doc.xref_object(px)
+                p_cur = px
+            ap_kind, ap_val = doc.xref_get_key(wx, "AP/N")
+            if ap_kind == "xref":
+                ap_x = _parse_xref_ref(ap_val)
+                if ap_x is not None:
+                    annot_ap_streams[ap_x] = (doc.xref_object(ap_x), doc.xref_stream(ap_x))
+            elif ap_kind == "dict" and ap_val:
+                for m_sub in _XREF_TOKEN_RE.finditer(ap_val):
+                    sx = int(m_sub.group(1))
+                    if sx not in annot_ap_streams and doc.xref_is_stream(sx):
+                        annot_ap_streams[sx] = (doc.xref_object(sx), doc.xref_stream(sx))
         except Exception:
             pass
     del pg
@@ -175,7 +204,13 @@ def restore_page_snapshot(
             pass
 
     doc.update_object(snap.pxref, snap.page_obj)
-    doc.reload_page(doc[snap.page_idx])
+    pg_reload = doc[snap.page_idx]
+    try:
+        doc.reload_page(pg_reload)
+    except AssertionError:
+        pass
+    finally:
+        del pg_reload
 
     if sticky_cache is not None:
         stale_s = [k for k, v in sticky_cache.items() if v.get("page_idx") == snap.page_idx]
@@ -249,6 +284,8 @@ class DocumentCommandHistory:
         *,
         clear_text: bool = False,
         layout_changed: bool = False,
+        catalog_acro_before: tuple[str, str | None] | None = None,
+        catalog_acro_after: tuple[str, str | None] | None = None,
     ):
         if not before or not after:
             return
@@ -260,11 +297,31 @@ class DocumentCommandHistory:
             clear_text=clear_text,
             layout_changed=layout_changed,
             approx_bytes=entry_bytes,
+            catalog_acro_before=catalog_acro_before,
+            catalog_acro_after=catalog_acro_after,
         )
         self._undo_stack.append(entry)
         self._redo_stack.clear()
         self._recalc_bytes()
         self._enforce_limits()
+
+    @staticmethod
+    def _restore_catalog_acro(doc: pymupdf.Document, state: tuple[str, str | None] | None):
+        if state is None:
+            return
+        acro_val, acro_obj = state
+        try:
+            cat_x = doc.pdf_catalog()
+            if acro_obj is not None:
+                ax = _parse_xref_ref(acro_val)
+                if ax is not None:
+                    doc.update_object(ax, acro_obj)
+            if acro_val:
+                doc.xref_set_key(cat_x, "AcroForm", acro_val)
+            else:
+                doc.xref_set_key(cat_x, "AcroForm", "null")
+        except Exception:
+            pass
 
     def undo(
         self,
@@ -275,6 +332,7 @@ class DocumentCommandHistory:
         if not self._undo_stack:
             return None
         entry = self._undo_stack.pop()
+        self._restore_catalog_acro(doc, entry.catalog_acro_before)
         pages: list[int] = []
         for snap in entry.before:
             if 0 <= snap.page_idx < doc.page_count:
@@ -297,6 +355,7 @@ class DocumentCommandHistory:
         if not self._redo_stack:
             return None
         entry = self._redo_stack.pop()
+        self._restore_catalog_acro(doc, entry.catalog_acro_after)
         pages: list[int] = []
         for snap in entry.after:
             if 0 <= snap.page_idx < doc.page_count:
@@ -309,3 +368,19 @@ class DocumentCommandHistory:
             clear_text=entry.clear_text,
             layout_changed=entry.layout_changed,
         )
+
+
+def capture_catalog_acro_state(doc: pymupdf.Document) -> tuple[str, str | None]:
+    """Katalogdaki /AcroForm referansını ve dolaylı sözlük metnini yakalar (Flatten Undo için)."""
+    try:
+        kind, val = doc.xref_get_key(doc.pdf_catalog(), "AcroForm")
+        if kind == "null" or not val:
+            return ("", None)
+        obj_str = None
+        if kind == "xref":
+            ax = _parse_xref_ref(val)
+            if ax is not None:
+                obj_str = doc.xref_object(ax)
+        return (val, obj_str)
+    except Exception:
+        return ("", None)

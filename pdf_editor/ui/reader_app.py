@@ -167,6 +167,12 @@ class SumatraPDFReaderApp(
         self._selection_toolbar: SelectionToolbarPopup | None = None
         self._translation_popup: TranslationBubblePopup | None = None
         self._trans_dialog: TranslationSettingsDialog | None = None
+        self._widget_popup: InlineWidgetEditorPopup | None = None
+        self._snapshot_toast: SnapshotToastPopup | None = None
+        self._signature_store = SignatureStore()
+        self._pending_stamp_payload: dict | None = None
+        self._active_crop_box: dict | None = None
+        self._selected_stamp_ref: tuple[int, int] | None = None
 
         # Hibrit Yapay Zekâ Çeviri Motoru & Önbellek
         self.translation_config = TranslationConfigManager()

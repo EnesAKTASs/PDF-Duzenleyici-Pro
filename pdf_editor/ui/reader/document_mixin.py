@@ -373,6 +373,8 @@ class ReaderDocumentMixin:
         self._close_sticky_popup()
         self._close_freetext_editor()
         self._close_inline_text_editor()
+        self._close_widget_editor()
+        self._close_snapshot_toast()
         self._close_translation_popup()
         self._close_selection_toolbar()
         self._save_recent_doc_state()
@@ -507,6 +509,8 @@ class ReaderDocumentMixin:
         self._freetext_meta.clear()
         self._ink_undo_stack.clear()
         self._cmd_history.clear()
+        self._selected_stamp_ref = None
+        self._pending_stamp_payload = None
         self._nav_history.clear()
         self._last_hover_link = None
         self._link_hover_status_active = False
@@ -610,6 +614,8 @@ class ReaderDocumentMixin:
             self._close_sticky_popup()
             self._close_freetext_editor()
             self._close_inline_text_editor()
+            self._close_widget_editor()
+            self._close_snapshot_toast()
             self._close_translation_popup()
             self._close_selection_toolbar()
 

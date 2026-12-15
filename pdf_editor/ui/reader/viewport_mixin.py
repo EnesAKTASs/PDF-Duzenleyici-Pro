@@ -177,6 +177,8 @@ class ReaderViewportMixin:
             base_stickies = cached_meta["base_stickies"]
             base_freetexts = cached_meta["base_freetexts"]
             base_inks = cached_meta["base_inks"]
+            base_stamps = cached_meta.get("base_stamps", ())
+            base_widgets = cached_meta.get("base_widgets", ())
             base_links = cached_meta.get("base_links", ())
         else:
             rot_mat = page.rotation_matrix
@@ -187,6 +189,8 @@ class ReaderViewportMixin:
             base_stickies, base_freetexts, base_inks = extract_page_annotations(
                 page, full_mat, 0, 0, self._sticky_cache, self._freetext_meta
             )
+            base_stamps = extract_page_stamps(page, full_mat, 0, 0)
+            base_widgets = extract_page_widgets(page, full_mat, 0, 0)
             base_links = extract_page_links(page, pix_mat, self.total_pages)
             self._proj_meta_cache[meta_key] = {
                 "pix_mat": pix_mat,
@@ -196,6 +200,8 @@ class ReaderViewportMixin:
                 "base_stickies": base_stickies,
                 "base_freetexts": base_freetexts,
                 "base_inks": base_inks,
+                "base_stamps": base_stamps,
+                "base_widgets": base_widgets,
                 "base_links": base_links,
             }
             while len(self._proj_meta_cache) > MAX_PROJ_META_CACHE_PAGES:
@@ -205,8 +211,10 @@ class ReaderViewportMixin:
         sticky_annots, freetext_annots, ink_annots = offset_page_annotations(
             base_stickies, base_freetexts, base_inks, float(page_x), float(page_y), self._sticky_cache
         )
+        stamps = offset_page_stamps(base_stamps, float(page_x), float(page_y))
+        widgets = offset_page_widgets(base_widgets, float(page_x), float(page_y))
         links = offset_page_links(base_links, float(page_x), float(page_y))
-        return chars, lines_meta, sticky_annots, freetext_annots, ink_annots, links, pix_mat, full_mat
+        return chars, lines_meta, sticky_annots, freetext_annots, ink_annots, stamps, widgets, links, pix_mat, full_mat
 
     def render_view(self):
         if self.doc is None or self.total_pages == 0:
@@ -268,6 +276,7 @@ class ReaderViewportMixin:
             self._render_continuous_mode(dpi, canv_w)
 
         self._render_find_highlights()
+        self._draw_interactive_overlays()
         self._update_page_indicator(self.current_page)
 
     def _draw_page_shadow_and_image(
@@ -303,7 +312,7 @@ class ReaderViewportMixin:
         canvas_img_id: int | None = None,
         photo: ImageTk.PhotoImage | None = None,
     ) -> dict:
-        chars, lines_meta, stickies, freetexts, inks, links, pix_mat, full_mat = self._extract_page_metadata(
+        chars, lines_meta, stickies, freetexts, inks, stamps, widgets, links, pix_mat, full_mat = self._extract_page_metadata(
             page_idx, page, irect, x, y
         )
         return {
@@ -324,6 +333,8 @@ class ReaderViewportMixin:
             "sticky_annots": stickies,
             "freetext_annots": freetexts,
             "ink_annots": inks,
+            "stamp_annots": stamps,
+            "widget_fields": widgets,
             "links": links,
         }
 
@@ -399,6 +410,30 @@ class ReaderViewportMixin:
         if self._drawn_sel_sig is not None and self._last_sel_spans:
             self._drawn_sel_sig = None
             self._highlight_selection_spans(self._last_sel_spans)
+        self._draw_interactive_overlays()
+
+    def _draw_interactive_overlays(self):
+        """Form Doldur modunda doldurulabilir AcroForm alanlarını, seçili damgadaysa boyut tutamacını çizer."""
+        if not hasattr(self, "canvas"):
+            return
+        self.canvas.delete("form_field_overlay")
+        if self.interaction_mode == "form":
+            for p_entry in self._rendered_pages:
+                for wf in p_entry.get("widget_fields", ()):
+                    x0, y0, x1, y1 = wf["rect"]
+                    if x1 - x0 < 2 or y1 - y0 < 2:
+                        continue
+                    is_ro = wf.get("readonly", False)
+                    col = "#9CA3AF" if is_ro else "#4F46E5"
+                    self.canvas.create_rectangle(
+                        x0, y0, x1, y1,
+                        outline=col,
+                        width=1.6,
+                        dash=(4, 2),
+                        fill="" if is_ro else "#EEF2FF",
+                        stipple="" if is_ro else "gray12",
+                        tags="form_field_overlay",
+                    )
 
     def _render_single_page_mode(self, dpi: int, canv_w: int, canv_h: int):
         page = self.doc[self.current_page]
@@ -587,3 +622,4 @@ class ReaderViewportMixin:
         self._rendered_pages = [self._continuous_page_entries[i] for i in target_indices if i in self._continuous_page_entries]
         self._rendered_photos = [self._continuous_page_photos[i] for i in target_indices if i in self._continuous_page_photos]
         self._render_find_highlights()
+        self._draw_interactive_overlays()

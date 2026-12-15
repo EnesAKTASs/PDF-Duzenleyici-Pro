@@ -280,20 +280,23 @@ class ReaderToolbarMixin:
         self.ribbon_tab_btns: dict[str, ctk.CTkButton] = {}
         self._ribbon_tab_wrappers: dict[str, tuple[ctk.CTkFrame, ctk.CTkFrame]] = {}
         self._ribbon_tab_full_specs = {
-            "home": ("Giriş", 96),
-            "comment": ("Yorum & Not", 136),
-            "draw": ("Çizim & Şekil", 138),
-            "view": ("Görünüm", 112),
+            "home": ("Giriş", 92),
+            "comment": ("Yorum & Not", 130),
+            "forms": ("Form & İmza", 132),
+            "draw": ("Çizim & Şekil", 134),
+            "view": ("Görünüm", 108),
         }
         self._ribbon_tab_compact_specs = {
-            "home": ("Giriş", 84),
-            "comment": ("Yorum", 92),
-            "draw": ("Çizim", 90),
-            "view": ("Görünüm", 102),
+            "home": ("Giriş", 76),
+            "comment": ("Yorum", 84),
+            "forms": ("İmza", 76),
+            "draw": ("Çizim", 80),
+            "view": ("Görünüm", 94),
         }
         tab_icons = {
             "home": self.icons["tab_home"],
             "comment": self.icons["tab_comment"],
+            "forms": self.icons["tab_forms"],
             "draw": self.icons["tab_draw"],
             "view": self.icons["tab_view"],
         }
@@ -383,10 +386,13 @@ class ReaderToolbarMixin:
         self._home_shape_mini_btns: dict[str, ctk.CTkButton] = {}
         self._draw_pen_btn: ctk.CTkButton | None = None
         self._comment_tool_btns: dict[str, ctk.CTkButton] = {}
+        self._form_tool_btns: dict[str, ctk.CTkButton] = {}
+        self._home_snap_btn: ctk.CTkButton | None = None
         self._translate_cfg_btns: list[ctk.CTkButton] = []
 
         self._build_ribbon_home_tab()
         self._build_ribbon_comment_tab()
+        self._build_ribbon_forms_tab()
         self._build_ribbon_draw_tab()
         self._build_ribbon_view_tab()
         self.select_ribbon_tab("home")
@@ -595,6 +601,10 @@ class ReaderToolbarMixin:
             g_nav, "Geri Dön", "back_nav", self._navigate_back_link,
             width=68, tooltip="Bağlantı/İçindekiler atlamasından önceki konuma dön (Alt+Sol)",
         )
+        self._home_snap_btn = self._make_ribbon_big_btn(
+            g_nav, "Ekran\nKırp", "snapshot", lambda: self.set_interaction_mode("snapshot"),
+            width=62, tooltip="Sayfadan seçilen alanı 300 DPI görüntü olarak panoya kopyala",
+        )
 
         # Grup 2: Metin, Not & İşaretleme
         g_txt = self._make_ribbon_group(panel, "Düzenle & Not")
@@ -774,6 +784,58 @@ class ReaderToolbarMixin:
         self._make_ribbon_mini_btn(
             exp_col, "Not Paneli", "notes", self.toggle_right_panel,
             width=92, tooltip="Sağ çalışma & not defteri panelini aç/kapa (F8)",
+        )
+
+    def _build_ribbon_forms_tab(self):
+        panel = ctk.CTkFrame(self._ribbon_inner, height=10, fg_color="transparent")
+        self._ribbon_panels["forms"] = panel
+
+        # Grup 1: Form Doldurma
+        g_form = self._make_ribbon_group(panel, "Etkileşimli Formlar")
+        btn_f = self._make_ribbon_big_btn(
+            g_form, "Form\nDoldur", "form_mode", lambda: self.set_interaction_mode("form"),
+            width=72, tooltip="PDF form kutularını (metin, onay kutusu, seçmeli liste) vurgula ve doldur",
+        )
+        self._form_tool_btns["form"] = btn_f
+
+        # Grup 2: İmza, Damga & Görsel
+        g_sign = self._make_ribbon_group(panel, "İmza, Damga & Görsel")
+        btn_sig = self._make_ribbon_big_btn(
+            g_sign, "İmzala", "signature", self.open_signature_dialog,
+            width=66, tooltip="Şeffaf el yazısı imzası çiz, yükle ve belgeye yerleştir",
+        )
+        self._form_tool_btns["stamp_place"] = btn_sig
+        self._make_ribbon_big_btn(
+            g_sign, "Hazır\nDamga", "stamp", self.open_stamp_dialog,
+            width=68, tooltip="ONAYLANDI, TASLAK, GİZLİ gibi tarihli resmî damga yerleştir",
+        )
+        self._make_ribbon_big_btn(
+            g_sign, "Resim /\nLogo", "insert_image", self.insert_image_stamp_dialog,
+            width=72, tooltip="Sayfaya PNG/JPG görsel veya logo ekle (sürükleyip boyutlandırabilirsiniz)",
+        )
+
+        # Grup 3: Snapshot & Kalıcı Sansürleme
+        g_sec = self._make_ribbon_group(panel, "Kırpma & Kalıcı Sansür")
+        btn_snap = self._make_ribbon_big_btn(
+            g_sec, "Ekran\nKırp", "snapshot", lambda: self.set_interaction_mode("snapshot"),
+            width=68, tooltip="Sayfadan alan seçip 300 DPI görüntü olarak panoya kopyala",
+        )
+        self._form_tool_btns["snapshot"] = btn_snap
+        btn_red = self._make_ribbon_big_btn(
+            g_sec, "Bölge\nSansürle", "redact", lambda: self.set_interaction_mode("redact"),
+            width=74, tooltip="Seçilen alandaki metni, vektörü ve görseli kalıcı olarak yok et",
+        )
+        self._form_tool_btns["redact"] = btn_red
+
+        # Grup 4: Sabitle & Temizle
+        g_fin = self._make_ribbon_group(panel, "Resmî Son İşlem", has_sep=False)
+        self._make_ribbon_big_btn(
+            g_fin, "Sabitle\n(Flatten)", "flatten", self.flatten_current_document,
+            width=82, tooltip="Doldurulan formları, imzaları ve notları kalıcı sayfa katmanına göm",
+        )
+        self._make_ribbon_big_btn(
+            g_fin, "Gizli Veri\nTemizle", "clean_meta", self.scrub_current_metadata,
+            width=82, tooltip="Belge yazarı, uygulama ve gizli XMP metadata bilgilerini temizle",
         )
 
     def _build_ribbon_draw_tab(self):
@@ -1752,14 +1814,20 @@ class ReaderToolbarMixin:
     def _cancel_active_stroke(self):
         self._active_stroke = None
         self._active_shape = None
+        self._active_crop_box = None
         self._erasing_drag = False
         if hasattr(self, "canvas"):
             self.canvas.delete("active_ink_preview")
             self.canvas.delete("active_shape_preview")
+            self.canvas.delete("active_crop_preview")
 
     def set_interaction_mode(self, mode: str):
         self.interaction_mode = mode
         self._close_freetext_editor()
+        if mode != "form" and hasattr(self, "_close_widget_editor"):
+            self._close_widget_editor()
+        if mode != "stamp_place":
+            self._pending_stamp_payload = None
         self._cancel_active_stroke()
         self.canvas.delete("annot_hover")
         self.canvas.delete("link_hover")
@@ -1776,6 +1844,8 @@ class ReaderToolbarMixin:
         for m, btn in mapping.items():
             self._style_action_btn(btn, m == mode, inactive_fg="transparent")
 
+        if getattr(self, "_home_snap_btn", None) is not None:
+            self._style_action_btn(self._home_snap_btn, mode == "snapshot", inactive_fg="transparent")
         if getattr(self, "_draw_pen_btn", None) is not None:
             self._style_action_btn(self._draw_pen_btn, mode == "pen", inactive_fg="transparent")
         for sk, sbtn in getattr(self, "shape_tool_btns", {}).items():
@@ -1784,15 +1854,32 @@ class ReaderToolbarMixin:
             self._style_action_btn(sbtn, mode == "shape" and sk == self.shape_kind, inactive_fg="transparent")
         for cm, cbtn in getattr(self, "_comment_tool_btns", {}).items():
             self._style_action_btn(cbtn, cm == mode, inactive_fg="transparent")
+        for fm, fbtn in getattr(self, "_form_tool_btns", {}).items():
+            self._style_action_btn(fbtn, fm == mode, inactive_fg="transparent")
 
         if mode not in ("pen", "shape") and self.pen_eraser_mode:
             self.pen_eraser_mode = False
             self._sync_eraser_buttons()
         self._sync_top_bars_visibility()
+        if hasattr(self, "_draw_interactive_overlays"):
+            self._draw_interactive_overlays()
 
         if mode == "select":
             self.canvas.configure(cursor="xterm")
-            self.status_label.configure(text="Metin Seç modu: Metin seçin veya kutu/not kenarından tutup taşıyın.")
+            self.status_label.configure(text="Metin Seç modu: Metin seçin, form alanı tıklayın veya kutu/imzayı taşıyıp boyutlandırın.")
+        elif mode == "form":
+            self.canvas.configure(cursor="hand2")
+            self.status_label.configure(text="Form Doldur Modu: Vurgulanan mavi kutulara tıklayıp form alanlarını doldurun (ESC ile çık).")
+        elif mode == "stamp_place":
+            self.canvas.configure(cursor="tcross")
+            lbl = (self._pending_stamp_payload or {}).get("label", "İmza / Damga")
+            self.status_label.configure(text=f"Yerleştirme Modu ({lbl}): Belge üzerinde bırakmak istediğiniz noktaya tıklayın (ESC ile iptal).")
+        elif mode == "snapshot":
+            self.canvas.configure(cursor="crosshair")
+            self.status_label.configure(text="Ekran Kırp (Snapshot) Modu: Panoya kopyalamak istediğiniz bölgeyi sürükleyip seçin (ESC ile çık).")
+        elif mode == "redact":
+            self.canvas.configure(cursor="crosshair")
+            self.status_label.configure(text="Kalıcı Sansür Modu: Altındaki metin ve pikselleri yok edilecek bölgeyi sürükleyip seçin (ESC ile çık).")
         elif mode == "edit_text":
             self.canvas.configure(cursor="xterm")
             self.status_label.configure(text="Metin Düzenle Modu: PDF içindeki herhangi bir satır/cümleye tıklayıp metni değiştirin (ESC ile çık).")

@@ -1,11 +1,13 @@
 """Yapışkan not, serbest metin kutusu (FreeText) ve serbest kalem (Ink) PDF anotasyon işlemleri."""
 
 from contextlib import contextmanager
+from datetime import datetime
 import html
 import json
 import logging
 import math
 import os
+from PIL import Image, ImageDraw, ImageFont
 import pymupdf
 
 from pdf_editor.config.theme import INLINE_EDIT_FONT_SPECS, STICKY_THEMES
@@ -76,7 +78,10 @@ def mutate_page(doc: pymupdf.Document, page_idx: int):
     page = doc[page_idx]
     try:
         yield page
-        doc.reload_page(page)
+        try:
+            doc.reload_page(page)
+        except AssertionError as exc:
+            _logger.debug("Sayfa yenileme uyarısı (açık Page referansı): %s", exc)
     finally:
         del page
 
@@ -453,9 +458,14 @@ def flush_sticky_cache_to_doc(doc: pymupdf.Document, total_pages: int, sticky_ca
                 annot.update()
                 apply_modern_sticky_appearance(doc, annot, rgb)
                 del annot
-                doc.reload_page(page)
+                try:
+                    doc.reload_page(page)
+                except AssertionError:
+                    pass
             except Exception:
-                continue
+                pass
+            finally:
+                del page
 
 
 def build_freetext_html(raw_text: str, css_font: str, pt_size: int, hex_color: str, bold: bool, italic: bool) -> str:
@@ -904,7 +914,11 @@ def create_text_markup_annot(
     annot.update()
     new_xref = annot.xref
     del annot
-    doc.reload_page(page)
+    try:
+        doc.reload_page(page)
+    except AssertionError:
+        pass
+    del page
     return new_xref
 
 
@@ -917,31 +931,317 @@ def move_annot_to_canvas_pos(
     width_px: float,
     height_px: float,
 ):
-    """Var olan bir anotasyonu (Yapışkan Not veya Metin Kutusu) yeni tuval konumuna taşır."""
+    """Var olan bir anotasyonu (Yapışkan Not, Metin Kutusu veya Damga/İmza) yeni tuval konumuna taşır."""
+    resize_annot_to_canvas_rect(
+        doc,
+        page_entry,
+        xref,
+        target_cx0,
+        target_cy0,
+        target_cx0 + width_px,
+        target_cy0 + height_px,
+        keep_size=True,
+    )
+
+
+def resize_annot_to_canvas_rect(
+    doc: pymupdf.Document,
+    page_entry: dict,
+    xref: int,
+    target_cx0: float,
+    target_cy0: float,
+    target_cx1: float,
+    target_cy1: float,
+    min_w_pt: float = 16.0,
+    min_h_pt: float = 12.0,
+    keep_size: bool = False,
+):
+    """Var olan bir anotasyonu (Metin Kutusu, Damga/İmza veya Yapışkan Not) yeni tuval dikdörtgenine taşır/boyutlandırır."""
     page_idx = page_entry["page_idx"]
-    page = doc[page_idx]
     inv_mat = page_entry["inv_pix_mat"]
     ox, oy = page_entry["x"], page_entry["y"]
 
-    p_tl = pymupdf.Point(target_cx0 - ox, target_cy0 - oy) * inv_mat
-    p_br = pymupdf.Point(target_cx0 + width_px - ox, target_cy0 + height_px - oy) * inv_mat
-    w_pt = max(14.0, abs(p_br.x - p_tl.x))
-    h_pt = max(14.0, abs(p_br.y - p_tl.y))
+    cx0, cy0 = min(target_cx0, target_cx1), min(target_cy0, target_cy1)
+    cx1, cy1 = max(target_cx0, target_cx1), max(target_cy0, target_cy1)
+    p_tl = pymupdf.Point(cx0 - ox, cy0 - oy) * inv_mat
+    p_br = pymupdf.Point(cx1 - ox, cy1 - oy) * inv_mat
 
-    dx0 = max(2.0, min(min(p_tl.x, p_br.x), max(2.0, page.rect.width - w_pt - 2.0)))
-    dy0 = max(2.0, min(min(p_tl.y, p_br.y), max(2.0, page.rect.height - h_pt - 2.0)))
-    disp_rect = pymupdf.Rect(dx0, dy0, dx0 + w_pt, dy0 + h_pt)
-    unrot_rect = disp_rect * page.derotation_matrix
+    with mutate_page(doc, page_idx) as page:
+        annot = page.load_annot(xref)
+        annot_type = annot.type[0]
+        annot_rgb = annot.colors.get("stroke")
 
-    annot = page.load_annot(xref)
-    annot_type = annot.type[0]
-    annot_rgb = annot.colors.get("stroke")
-    annot.set_rect(unrot_rect)
-    annot.update()
-    if annot_type == pymupdf.PDF_ANNOT_TEXT:
-        apply_modern_sticky_appearance(doc, annot, annot_rgb)
-    del annot
-    doc.reload_page(page)
+        w_pt = max(min_w_pt, abs(p_br.x - p_tl.x))
+        h_pt = max(min_h_pt, abs(p_br.y - p_tl.y))
+        pw = max(20.0, float(page.rect.width))
+        ph = max(20.0, float(page.rect.height))
+        if keep_size:
+            dx0 = max(2.0, min(min(p_tl.x, p_br.x), max(2.0, pw - w_pt - 2.0)))
+            dy0 = max(2.0, min(min(p_tl.y, p_br.y), max(2.0, ph - h_pt - 2.0)))
+            dx1 = min(pw - 2.0, dx0 + w_pt)
+            dy1 = min(ph - 2.0, dy0 + h_pt)
+        else:
+            dx0 = max(2.0, min(min(p_tl.x, p_br.x), pw - min_w_pt - 2.0))
+            dy0 = max(2.0, min(min(p_tl.y, p_br.y), ph - min_h_pt - 2.0))
+            dx1 = min(pw - 2.0, max(dx0 + min_w_pt, max(p_tl.x, p_br.x)))
+            dy1 = min(ph - 2.0, max(dy0 + min_h_pt, max(p_tl.y, p_br.y)))
+
+        disp_rect = pymupdf.Rect(dx0, dy0, dx1, dy1)
+        unrot_rect = disp_rect * page.derotation_matrix
+        annot.set_rect(unrot_rect)
+        # PDF_ANNOT_STAMP kendi özel şeffaf resim/damga AP/N akışını koruduğu için update() çağrılmaz
+        if annot_type != pymupdf.PDF_ANNOT_STAMP:
+            annot.update()
+        if annot_type == pymupdf.PDF_ANNOT_TEXT:
+            apply_modern_sticky_appearance(doc, annot, annot_rgb)
+        del annot
+
+
+def extract_page_stamps(
+    page: pymupdf.Page,
+    full_mat: pymupdf.Matrix,
+    page_x: int,
+    page_y: int,
+) -> list[dict]:
+    """Sayfadaki damga, imza ve görsel anotasyonlarını (PDF_ANNOT_STAMP) tuval koordinatlarına eşler."""
+    stamps: list[dict] = []
+    try:
+        annots_list = list(page.annots() or ())
+    except Exception:
+        return stamps
+
+    for annot in annots_list:
+        try:
+            if annot.type[0] != pymupdf.PDF_ANNOT_STAMP:
+                continue
+            r_px = annot.rect * full_mat
+            ax0 = page_x + min(r_px.x0, r_px.x1)
+            ay0 = page_y + min(r_px.y0, r_px.y1)
+            ax1 = page_x + max(r_px.x0, r_px.x1)
+            ay1 = page_y + max(r_px.y0, r_px.y1)
+            subj = annot.info.get("subject", "") or ""
+            kind = "stamp"
+            label = annot.info.get("content", "") or "Damga"
+            if subj.startswith("PDFPRO_STAMP:"):
+                try:
+                    meta = json.loads(subj[len("PDFPRO_STAMP:"):])
+                    kind = str(meta.get("kind") or "stamp")
+                    label = str(meta.get("label") or label)
+                except Exception:
+                    pass
+            stamps.append({
+                "xref": annot.xref,
+                "subtype": "stamp",
+                "stamp_kind": kind,
+                "label": label,
+                "rect": (ax0, ay0, ax1, ay1),
+                "hit_radius": 4.0,
+            })
+        except Exception:
+            continue
+    return stamps
+
+
+def offset_page_stamps(base_stamps: list[dict], dx: float, dy: float) -> list[dict]:
+    """(0, 0) orijinli önbellekli damga/imza listesini (dx, dy) kaydırır."""
+    if not base_stamps:
+        return []
+    return [
+        {
+            **st,
+            "rect": (st["rect"][0] + dx, st["rect"][1] + dy, st["rect"][2] + dx, st["rect"][3] + dy),
+        }
+        for st in base_stamps
+    ]
+
+
+def render_text_stamp_rgba(
+    text: str,
+    color_hex: str = "#15803D",
+    include_date: bool = False,
+) -> Image.Image:
+    """Türkçe karakter destekli, çift çerçeveli ve şeffaf arka planlı yüksek çözünürlüklü resmî damga PNG'si üretir."""
+    label = (text or "ONAYLANDI").strip().upper()
+    rgb = hex_to_rgb01(color_hex)
+    c255 = (int(round(rgb[0] * 255)), int(round(rgb[1] * 255)), int(round(rgb[2] * 255)))
+
+    font_path = _pick_unicode_fontfile(bold=True, italic=False)
+    font_main = ImageFont.truetype(font_path, 76) if font_path else ImageFont.load_default()
+    font_sub = ImageFont.truetype(font_path, 34) if font_path else ImageFont.load_default()
+
+    probe = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(probe)
+    tb = pd.textbbox((0, 0), label, font=font_main)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+
+    date_str = datetime.now().strftime("%d.%m.%Y") if include_date else ""
+    db = pd.textbbox((0, 0), date_str, font=font_sub) if date_str else (0, 0, 0, 0)
+    dw, dh = db[2] - db[0], db[3] - db[1]
+
+    pad_x = 58
+    pad_y = 34
+    inner_w = max(tw, dw, 220)
+    total_w = int(inner_w + pad_x * 2)
+    gap_y = 14 if date_str else 0
+    total_h = int(th + dh + gap_y + pad_y * 2)
+
+    img = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(img)
+
+    # Hafif yarı saydam iç dolgu + net çift damga çerçevesi
+    dr.rounded_rectangle(
+        [8, 8, total_w - 9, total_h - 9],
+        radius=24,
+        fill=(c255[0], c255[1], c255[2], 18),
+        outline=(c255[0], c255[1], c255[2], 238),
+        width=9,
+    )
+    dr.rounded_rectangle(
+        [21, 21, total_w - 22, total_h - 22],
+        radius=16,
+        outline=(c255[0], c255[1], c255[2], 195),
+        width=3,
+    )
+
+    tx = (total_w - tw) / 2.0 - tb[0]
+    ty = pad_y - tb[1]
+    dr.text((tx, ty), label, font=font_main, fill=(c255[0], c255[1], c255[2], 242))
+
+    if date_str:
+        dx = (total_w - dw) / 2.0 - db[0]
+        dy = pad_y + th + gap_y - db[1]
+        dr.text((dx, dy), date_str, font=font_sub, fill=(c255[0], c255[1], c255[2], 225))
+
+    return img
+
+
+def create_image_stamp_annot(
+    doc: pymupdf.Document,
+    page_idx: int,
+    disp_rect: pymupdf.Rect | tuple[float, float, float, float],
+    rgba_im: Image.Image,
+    *,
+    kind: str = "signature",
+    label: str = "İmza",
+) -> int:
+    """
+    Şeffaf arka planlı RGBA imzayı, logoyu veya damgayı PDF_ANNOT_STAMP (/AP/N Form XObject + SMask)
+    olarak sayfaya yerleştirir; 4 sayfa rotasyonunda dik, taşınabilir ve yeniden boyutlandırılabilir kalır.
+    """
+    rgba = rgba_im.convert("RGBA")
+    w_px, h_px = max(1, rgba.width), max(1, rgba.height)
+    rgb_raw = rgba.convert("RGB").tobytes()
+    alp_raw = rgba.getchannel("A").tobytes()
+
+    with mutate_page(doc, page_idx) as page:
+        pr = page.rect
+        req = pymupdf.Rect(disp_rect)
+        rw = max(18.0, min(req.width, float(pr.width) - 8.0))
+        rh = max(12.0, min(req.height, float(pr.height) - 8.0))
+        rx0 = max(4.0, min(req.x0, max(4.0, float(pr.width) - rw - 4.0)))
+        ry0 = max(4.0, min(req.y0, max(4.0, float(pr.height) - rh - 4.0)))
+        clamped_disp = pymupdf.Rect(rx0, ry0, rx0 + rw, ry0 + rh)
+        unrot_rect = clamped_disp * page.derotation_matrix
+
+        annot = page.add_stamp_annot(unrot_rect, stamp=0)
+        annot.set_info(
+            subject="PDFPRO_STAMP:" + json.dumps({"kind": kind, "label": label}, ensure_ascii=False),
+            content=label,
+        )
+        annot.update()
+        annot.set_rect(unrot_rect)
+        ax = annot.xref
+
+        smask_x = doc.get_new_xref()
+        doc.update_object(
+            smask_x,
+            f"<< /Type /XObject /Subtype /Image /Width {w_px} /Height {h_px} /ColorSpace /DeviceGray /BitsPerComponent 8 >>",
+        )
+        doc.update_stream(smask_x, alp_raw, compress=True)
+
+        img_x = doc.get_new_xref()
+        doc.update_object(
+            img_x,
+            f"<< /Type /XObject /Subtype /Image /Width {w_px} /Height {h_px} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {smask_x} 0 R >>",
+        )
+        doc.update_stream(img_x, rgb_raw, compress=True)
+
+        rot = int(page.rotation) % 360
+        bw = max(1.0, float(unrot_rect.width))
+        bh = max(1.0, float(unrot_rect.height))
+        cm_mat = {
+            0: f"{bw:.4f} 0 0 {bh:.4f} 0 0 cm",
+            90: f"0 {-bh:.4f} {bw:.4f} 0 0 {bh:.4f} cm",
+            180: f"{-bw:.4f} 0 0 {-bh:.4f} {bw:.4f} {bh:.4f} cm",
+            270: f"0 {bh:.4f} {-bw:.4f} 0 {bw:.4f} 0 cm",
+        }.get(rot, f"{bw:.4f} 0 0 {bh:.4f} 0 0 cm")
+
+        ap_x = doc.get_new_xref()
+        doc.update_object(
+            ap_x,
+            f"<< /Type /XObject /Subtype /Form /BBox [ 0 0 {bw:.4f} {bh:.4f} ] /Resources << /XObject << /Im0 {img_x} 0 R >> >> >>",
+        )
+        doc.update_stream(ap_x, f"q\n{cm_mat}\n/Im0 Do\nQ\n".encode("ascii"), compress=True)
+        doc.xref_set_key(ax, "AP/N", f"{ap_x} 0 R")
+        del annot
+    return ax
+
+
+def redact_pdf_regions(
+    doc: pymupdf.Document,
+    page_idx: int,
+    raw_rects: list[tuple[float, float, float, float] | pymupdf.Rect],
+    fill_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> int:
+    """
+    Belirtilen ham PDF (döndürülmemiş) dikdörtgenleri altındaki metni, vektörü ve görsel piksellerini
+    PyMuPDF gerçek sansür motoruyla kalıcı olarak siler. Uygulanan sansür kutusu sayısını döndürür.
+    """
+    if not raw_rects:
+        return 0
+    added = 0
+    with mutate_page(doc, page_idx) as page:
+        rot_mat = page.rotation_matrix
+        for r in raw_rects:
+            disp_r = pymupdf.Rect(r) * rot_mat
+            if disp_r.width < 1.0 or disp_r.height < 1.0:
+                continue
+            page.add_redact_annot(disp_r, fill=fill_rgb)
+            added += 1
+        if added > 0:
+            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS)
+    return added
+
+
+def flatten_document_annotations(doc: pymupdf.Document) -> tuple[int, int]:
+    """
+    Belgedeki tüm etkileşimli form alanlarını (Widgets) ve imzaları/notları/anotasyonları
+    kalıcı sayfa içeriğine gömer (Flatten / Bake). Döndürür: (sabitlenen_anot, sabitlenen_form).
+    """
+    annot_cnt = 0
+    widget_cnt = 0
+    for pg in doc:
+        annot_cnt += sum(1 for _ in (pg.annots() or ()))
+        widget_cnt += sum(1 for _ in (pg.widgets() or ()))
+    doc.bake(annots=True, widgets=True)
+    return annot_cnt, widget_cnt
+
+
+def scrub_document_metadata(doc: pymupdf.Document) -> int:
+    """PDF içindeki yazar, uygulama, oluşturma tarihi ve XMP gizli metadata izlerini temizler."""
+    meta = dict(doc.metadata or {})
+    cleared = sum(1 for v in meta.values() if str(v or "").strip())
+    had_xml = False
+    try:
+        had_xml = bool(doc.get_xml_metadata())
+    except Exception:
+        had_xml = False
+    doc.set_metadata({})
+    try:
+        doc.del_xml_metadata()
+    except Exception:
+        pass
+    return cleared + (1 if had_xml else 0)
 
 
 _INLINE_FONT_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -1349,6 +1649,15 @@ def collect_page_annotation_items(
                 })
             elif atype == pymupdf.PDF_ANNOT_INK:
                 ink_count += 1
+            elif atype == pymupdf.PDF_ANNOT_STAMP:
+                st_label = annot.info.get("content", "") or "İmza / Damga"
+                items.append({
+                    "page_idx": page_idx,
+                    "xref": annot.xref,
+                    "kind": "stamp",
+                    "kind_label": "Damga / İmza",
+                    "text": st_label,
+                })
             elif atype in (pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE, pymupdf.PDF_ANNOT_LINE):
                 shape_count += 1
         except Exception:
