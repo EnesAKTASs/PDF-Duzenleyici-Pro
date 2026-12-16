@@ -1,12 +1,21 @@
 {
-  "version": "3.3.0",
+  "version": "3.3.1",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-16 19:38 UTC",
-  "notes": "v3.3.0: Gemini Studio & Piper Çevrimdışı Nöral Kadın/Erkek seslerle akıcı TR/EN sesli okuma, açık Dil ve Ses seçimi, tek-thread WinMM aktörü ile anlık Başlat/Duraklat/Durdur ve görsel/ekran görüntüsü PDF tablolarından AI Vision + Piksel Izgara OCR ile Excel çıkarma",
+  "published_at": "2026-12-16 19:50 UTC",
+  "notes": "v3.3.1: Yalnızca doğal kadın sesi (Aoede) bırakıldı, erkek sesler ve nöral ses indirme kaldırıldı; saf Python WSOLA zaman ölçekleme ile ton bozmadan gerçek 0.8x–2.0x hızlandırma/yavaşlatma eklendi",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "3516ee22a9f1e13131ff876f996981803dc0736cdb99e539a18a9b251b5abd68",
-  "patch_size": 411857,
+  "patch_sha256": "91e0678fc3e641e3b285eb8aaec7e566e784acfb3492c8f91779181afc2a2efd",
+  "patch_size": 409828,
   "release_history": [
+    {
+      "version": "3.3.1",
+      "date": "2026-12-16",
+      "title": "Gerçek Hız Kontrolü (WSOLA) & Sade Doğal Kadın Sesi",
+      "highlights": [
+        "Çalışan Gerçekçi Hızlandırma / Yavaşlatma (WSOLA): Ses çubuğundaki 0.8x–2.0x hız seçenekleri artık doğrudan saf Python WSOLA zaman ölçekleme motoruyla ses tonunu bozmadan konuşma hızını anında hızlandırıp yavaşlatıyor; okuma ortasında hız değiştirildiğinde ek API beklemesi olmadan mevcut cümleden hemen uygulanıyor.",
+        "Sade Tek Doğal Kadın Sesi: Kullanıcı geri bildirimi doğrultusunda erkek ses seçenekleri ve nöral ses indirme butonu kaldırıldı; yalnızca gerçekçi doğal kadın sesi (Aoede) bırakıldı (çevrimdışıysa yerel sistem yedeğiyle)."
+      ]
+    },
     {
       "version": "3.3.0",
       "date": "2026-12-16",

@@ -1514,46 +1514,6 @@ class ReaderTranslationOcrMixin:
         if cur not in vmap and labels:
             self.cmb_tts_voice.set(labels[0])
             self._ensure_tts_engine().set_voice(vmap[labels[0]])
-        if hasattr(self, "btn_tts_dl_piper"):
-            if is_piper_pack_ready():
-                self.btn_tts_dl_piper.pack_forget()
-            elif not self.btn_tts_dl_piper.winfo_manager():
-                self.btn_tts_dl_piper.pack(side="left", padx=(0, 8), before=self.lbl_tts_status)
-
-    def _start_piper_pack_download(self):
-        if getattr(self, "_tts_piper_dl_running", False):
-            return
-        self._tts_piper_dl_running = True
-        if hasattr(self, "btn_tts_dl_piper"):
-            self.btn_tts_dl_piper.configure(state="disabled", text="⏳ İndiriliyor...")
-        self.lbl_tts_status.configure(text="⬇ Çevrimdışı TR + EN Kadın/Erkek nöral ses paketi hazırlanıyor...")
-
-        def _worker():
-            try:
-                voices = download_and_install_piper_pack(
-                    progress_cb=lambda _f, msg: self._ui_dispatcher.post(
-                        lambda m=msg: self.lbl_tts_status.configure(text=m) if self.winfo_exists() else None
-                    )
-                )
-                self._ui_dispatcher.post(self._on_piper_pack_ready, voices, "")
-            except Exception as exc:
-                self._ui_dispatcher.post(self._on_piper_pack_ready, [], str(exc))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _on_piper_pack_ready(self, _voices: list[dict], err: str):
-        self._tts_piper_dl_running = False
-        if not self.winfo_exists():
-            return
-        if err:
-            if hasattr(self, "btn_tts_dl_piper"):
-                self.btn_tts_dl_piper.configure(state="normal", text="⬇ Nöral Ses İndir")
-            self.lbl_tts_status.configure(text=f"⚠ Ses paketi indirilemedi: {err[:55]}")
-            return
-        if hasattr(self, "btn_tts_dl_piper"):
-            self.btn_tts_dl_piper.pack_forget()
-        self.lbl_tts_status.configure(text="✓ Çevrimdışı TR & EN Kadın/Erkek nöral sesleri kuruldu!")
-        self._populate_tts_voices_async()
 
     def open_read_aloud_bar(self, auto_start: bool = True):
         if not getattr(self, "_tts_bar_visible", False):
@@ -1591,6 +1551,8 @@ class ReaderTranslationOcrMixin:
         rate = self._selected_tts_rate()
         if getattr(self, "_tts_engine", None) is not None:
             self._tts_engine.set_rate(rate)
+        if hasattr(self, "btn_tts_play") and getattr(self, "_tts_engine", None) and self._tts_engine.is_playing:
+            self.btn_tts_play.configure(text="⏸ Duraklat")
         self.status_label.configure(text=f"Sesli okuma hızı: {rate:.1f}x")
 
     def _on_tts_lang_change(self, _val=None):

@@ -3,6 +3,11 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.3.1 — Gerçek Hız Kontrolü (WSOLA) & Sade Doğal Kadın Sesi (2026-12-16)
+
+- Çalışan Gerçekçi Hızlandırma / Yavaşlatma (WSOLA): Ses çubuğundaki 0.8x–2.0x hız seçenekleri artık doğrudan saf Python WSOLA zaman ölçekleme motoruyla ses tonunu bozmadan konuşma hızını anında hızlandırıp yavaşlatıyor; okuma ortasında hız değiştirildiğinde ek API beklemesi olmadan mevcut cümleden hemen uygulanıyor.
+- Sade Tek Doğal Kadın Sesi: Kullanıcı geri bildirimi doğrultusunda erkek ses seçenekleri ve nöral ses indirme butonu kaldırıldı; yalnızca gerçekçi doğal kadın sesi (Aoede) bırakıldı (çevrimdışıysa yerel sistem yedeğiyle).
+
 ## v3.3.0 — İnsan Doğallığında Çift Dilli Sesli Okuma & Ekran Görüntüsü Tablodan Excel (2026-12-16)
 
 - İnsan Doğallığında Sesli Okuma (TTS) Yeniden İnşası: Varsayılan ses seçiminde robotik Windows sesi yerine varsa Gemini Studio Neural AI insan sesleri (Kadın: Aoede/Kore, Erkek: Charon/Puck/Fenrir) veya açık kaynak Piper Çevrimdışı Nöral ses paketi (TR Kadın: İlkiz, TR Erkek: Fahrettin, EN Kadın: Amy, EN Erkek: Ryan) kullanılır.

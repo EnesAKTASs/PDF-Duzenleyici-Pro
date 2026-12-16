@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.3.1** | 2026-12-16 | **Hız Kontrolü (WSOLA) & Sade Kadın Sesi:** Ton bozmayan saf Python `0.8x–2.0x` WSOLA konuşma hızlandırma/yavaşlatma, yalnızca doğal kadın sesi seçimi ve gereksiz indirme butonunun kaldırılması |
 | **v3.3.0** | 2026-12-16 | **Doğal Ses & Görsel Tablo → Excel:** Gemini Studio + 1-tık Piper Çevrimdışı Nöral Kadın/Erkek TR+EN sesler, `Dil` seçici, WinMM aktörü ile anlık Başlat/Duraklat/Durdur ve **ekran görüntüsü/raster PDF tablolarından** AI Vision + Piksel-OCR ile Excel çıkarma |
 | **v3.2.2** | 2026-12-16 | **Güncelleme Döngüsü Düzeltmesi:** Kurulu EXE (`v2.2.x` / `v2.3.0`) içinde bulunmayan `wave` bağımlılığı saf `struct` koduna geçirildi; EXE modül uyumluluk koruması ile tek tıkta kalıcı güncelleme |
 | **v3.2.1** | 2026-12-15 | **Akıcılık & UX Düzeltmeleri:** Paragraf birleştirmeli akıcı TR/EN sesli okuma (lookahead + WAV kırpma + çift dil), Ekran Kırp gibi alan seçmeli **Tablo → Excel** ve **Normal Tema** geri dönüş butonu/toggle |
@@ -46,5 +47,5 @@ python main.py
 Yeni sürüm paketi üretmek ve GitHub + sürüm günlüğünü güncellemek için:
 
 ```powershell
-python guncelleme_yayinla.py --version 3.3.0 --notes "..." --push
+python guncelleme_yayinla.py --version 3.3.1 --notes "..." --push
 ```

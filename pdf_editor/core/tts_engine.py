@@ -1,10 +1,10 @@
-"""Doğal insan sesli okuma (Gemini Neural AI + Çevrimdışı Piper Nöral + Windows WinRT/SAPI) motoru.
+"""Doğal insan sesli okuma (Gemini Doğal Kadın Sesi + WSOLA hız kontrolü + çevrimdışı Windows yedek) motoru.
 
 Özellikler:
-- Tek iş parçacıklı WinMM ses aktörü (Windows MCI thread-affinity error 263 tamamen giderildi)
-- Varsayılan insan doğallığında sesler: Kadın / Erkek seçenekleri (Gemini AI + Piper Çevrimdışı Nöral) + Windows yedek
-- Zorunlu veya sayfa-bağlamlı Akıllı Türkçe / İngilizce dil yönlendirme
-- Paragraf/tire birleştirmeli cümle bölme, nefes duraklı SSML, sessizlik kırpma ve paralel önden sentezleme (lookahead)
+- Tek iş parçacıklı WinMM ses aktörü ile sorunsuz Başlat / Duraklat / Devam Et / Durdur
+- Doğal kadın sesi (Gemini Aoede) + saf Python WSOLA ile ton bozmadan gerçek 0.8x–2.0x hızlandırma/yavaşlatma
+- Açık Türkçe / İngilizce dil seçici + sayfa bağlamlı dil algılama
+- Paragraf/tire birleştirmeli cümle bölme, sessizlik kırpma ve paralel önden hazırlama (lookahead)
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import base64
 import ctypes
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -27,7 +28,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from html import escape as _xml_escape
 from typing import Callable
@@ -61,60 +61,6 @@ _EN_WORDS = {
     "section", "figure", "table", "page", "system", "method", "results", "data",
     "an", "it", "its", "as", "if", "than", "then", "also", "such", "other", "more",
 }
-
-# Resmî Gemini Studio Doğal İnsan Sesleri (Türkçe & İngilizce çok dilli)
-_GEMINI_VOICES = [
-    {"id": "gemini::Aoede", "name": "✨ Doğal AI — Kadın (Aoede)", "lang": "tr/en", "gender": "female", "engine": "gemini"},
-    {"id": "gemini::Kore", "name": "✨ Doğal AI — Kadın 2 (Kore)", "lang": "tr/en", "gender": "female", "engine": "gemini"},
-    {"id": "gemini::Charon", "name": "✨ Doğal AI — Erkek (Charon)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
-    {"id": "gemini::Puck", "name": "✨ Doğal AI — Erkek 2 (Puck)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
-    {"id": "gemini::Fenrir", "name": "✨ Doğal AI — Erkek 3 (Fenrir)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
-]
-
-# Açık kaynak (MIT) Piper Çevrimdışı Nöral Ses Paketi kataloğu
-_PIPER_BIN_URL = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip"
-_PIPER_VOICE_SPECS = [
-    {
-        "id": "piper::tr_female",
-        "key": "tr_female",
-        "name": "🎙️ Nöral Çevrimdışı — Türkçe Kadın (İlkiz)",
-        "lang": "tr",
-        "gender": "female",
-        "onnx_file": "ilkiz.onnx",
-        "onnx_url": "https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx",
-        "json_url": "https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json",
-    },
-    {
-        "id": "piper::tr_male",
-        "key": "tr_male",
-        "name": "🎙️ Nöral Çevrimdışı — Türkçe Erkek (Fahrettin)",
-        "lang": "tr",
-        "gender": "male",
-        "onnx_file": "tr_TR-fahrettin-medium.onnx",
-        "onnx_url": "https://huggingface.co/csukuangfj/vits-piper-tr_TR-fahrettin-medium/resolve/main/tr_TR-fahrettin-medium.onnx",
-        "json_url": "https://huggingface.co/csukuangfj/vits-piper-tr_TR-fahrettin-medium/resolve/main/tr_TR-fahrettin-medium.onnx.json",
-    },
-    {
-        "id": "piper::en_female",
-        "key": "en_female",
-        "name": "🎙️ Nöral Çevrimdışı — İngilizce Kadın (Amy)",
-        "lang": "en",
-        "gender": "female",
-        "onnx_file": "en_US-amy-medium.onnx",
-        "onnx_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx",
-        "json_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
-    },
-    {
-        "id": "piper::en_male",
-        "key": "en_male",
-        "name": "🎙️ Nöral Çevrimdışı — İngilizce Erkek (Ryan)",
-        "lang": "en",
-        "gender": "male",
-        "onnx_file": "en_US-ryan-medium.onnx",
-        "onnx_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
-        "json_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
-    },
-]
 
 _PS_TTS_DAEMON = r"""
 $ErrorActionPreference = "Stop"
@@ -254,105 +200,6 @@ while ($true) {
 """
 
 
-def get_piper_root() -> str:
-    local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(local_app, "PDFDuzenleyiciPro", "piper_tts")
-
-
-def get_piper_exe_path() -> str:
-    return os.path.join(get_piper_root(), "piper", "piper.exe")
-
-
-def get_installed_piper_voices() -> list[dict]:
-    exe_p = get_piper_exe_path()
-    if not os.path.isfile(exe_p):
-        return []
-    models_dir = os.path.join(get_piper_root(), "models")
-    found: list[dict] = []
-    for sp in _PIPER_VOICE_SPECS:
-        onnx_p = os.path.join(models_dir, sp["onnx_file"])
-        json_p = onnx_p + ".json"
-        if os.path.isfile(onnx_p) and os.path.getsize(onnx_p) > 500_000 and os.path.isfile(json_p):
-            found.append({
-                "id": sp["id"],
-                "name": sp["name"],
-                "lang": sp["lang"],
-                "gender": sp["gender"],
-                "engine": "piper",
-                "model_path": onnx_p,
-            })
-    return found
-
-
-def is_piper_pack_ready() -> bool:
-    return os.path.isfile(get_piper_exe_path()) and len(get_installed_piper_voices()) >= 2
-
-
-def download_and_install_piper_pack(
-    progress_cb: Callable[[float, str], None] | None = None,
-    cancel_event: threading.Event | None = None,
-) -> list[dict]:
-    """Açık kaynak (MIT) Piper çevrimdışı nöral ses motorunu ve TR+EN Kadın/Erkek modellerini kurar."""
-    root = get_piper_root()
-    piper_dir = os.path.join(root, "piper")
-    models_dir = os.path.join(root, "models")
-    os.makedirs(piper_dir, exist_ok=True)
-    os.makedirs(models_dir, exist_ok=True)
-
-    def _download_file(url: str, dest: str, label: str, p_base: float, p_span: float):
-        if os.path.isfile(dest) and os.path.getsize(dest) > 1000:
-            return
-        tmp_d = dest + ".part"
-        req = urllib.request.Request(url, headers={"User-Agent": "PDFDuzenleyiciPro-TTS/3.3"})
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            total = int(resp.headers.get("Content-Length") or 0)
-            got = 0
-            with open(tmp_d, "wb") as out_f:
-                while True:
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise RuntimeError("İndirme kullanıcı tarafından iptal edildi.")
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
-                    got += len(chunk)
-                    if progress_cb is not None and total > 0:
-                        frac = min(1.0, got / total)
-                        mb_g = got / (1024 * 1024)
-                        mb_t = total / (1024 * 1024)
-                        progress_cb(p_base + frac * p_span, f"{label} ({mb_g:.1f}/{mb_t:.1f} MB)")
-        os.replace(tmp_d, dest)
-
-    # 1) Piper çalıştırılabilir motoru
-    if not os.path.isfile(get_piper_exe_path()):
-        zip_p = os.path.join(root, "piper_windows_amd64.zip")
-        _download_file(_PIPER_BIN_URL, zip_p, "Nöral ses motoru indiriliyor", 0.02, 0.14)
-        if progress_cb is not None:
-            progress_cb(0.17, "Ses motoru çıkartılıyor...")
-        with zipfile.ZipFile(zip_p, "r") as zf:
-            zf.extractall(root)
-        try:
-            os.remove(zip_p)
-        except Exception:
-            pass
-
-    # 2) Türkçe Kadın/Erkek + İngilizce Kadın/Erkek modelleri
-    n_sp = len(_PIPER_VOICE_SPECS)
-    for i, sp in enumerate(_PIPER_VOICE_SPECS):
-        if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("İndirme iptal edildi.")
-        base_f = 0.20 + (i / n_sp) * 0.78
-        span_f = 0.78 / n_sp
-        onnx_dst = os.path.join(models_dir, sp["onnx_file"])
-        json_dst = onnx_dst + ".json"
-        _download_file(sp["json_url"], json_dst, f"{sp['name']} ayarları", base_f, span_f * 0.08)
-        _download_file(sp["onnx_url"], onnx_dst, sp["name"], base_f + span_f * 0.08, span_f * 0.90)
-
-    if progress_cb is not None:
-        progress_cb(1.0, "✓ Çevrimdışı TR + EN Kadın/Erkek nöral ses paketi hazır!")
-    return get_installed_piper_voices()
-
-
 def _read_gemini_api_key() -> str:
     env_k = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if env_k:
@@ -383,7 +230,6 @@ def detect_sentence_lang(text: str, *, page_lang_hint: str = "") -> str:
 
     if tr_special > 0 and tr_hits >= en_hits:
         return "tr"
-    # Sayfa geneli dili belliyse tekil yabancı terimler dili zıplatmasın
     if page_lang_hint == "tr":
         if en_hits >= 2 and en_hits >= tr_hits + 2 and tr_special == 0:
             return "en"
@@ -530,6 +376,92 @@ def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25,
                 os.remove(wav_path + ".trim")
         except Exception:
             pass
+
+
+def wsola_time_stretch_samples(samples: array.array, sample_rate: int, speed: float) -> array.array:
+    """Saf Python WSOLA algoritması ile ses tonunu (pitch) bozmadan konuşma hızını (0.5x–2.0x) ölçekler."""
+    speed = max(0.5, min(2.2, float(speed)))
+    if abs(speed - 1.0) < 0.02 or len(samples) < int(sample_rate * 0.15):
+        return samples
+    win = max(256, int(sample_rate * 0.032) & ~1)
+    half = win // 2
+    search_rad = max(32, int(sample_rate * 0.008))
+    hann_in = [0.5 * (1.0 - math.cos(math.pi * i / half)) for i in range(half)]
+    hann_out = [1.0 - h for h in hann_in]
+
+    n = len(samples)
+    out = array.array("h")
+    out.extend(samples[:half])
+    in_pos = 0.0
+    a_step = half * speed
+    cur_src_start = 0
+
+    while True:
+        prev_tail_start = cur_src_start + half
+        in_pos += a_step
+        nom_start = int(round(in_pos))
+        if nom_start + win >= n:
+            rem_start = min(n, cur_src_start + half)
+            if rem_start < n:
+                tail_len = min(half, n - rem_start)
+                out.extend(samples[rem_start : rem_start + tail_len])
+            break
+
+        best_off = nom_start
+        if prev_tail_start + half <= n:
+            s_lo = max(0, nom_start - search_rad)
+            s_hi = min(n - win, nom_start + search_rad)
+            best_score = -1e18
+            for cand in range(s_lo, s_hi + 1, 5):
+                corr = 0
+                for k in range(0, half, 6):
+                    corr += samples[prev_tail_start + k] * samples[cand + k]
+                if corr > best_score:
+                    best_score = corr
+                    best_off = cand
+
+        if len(out) >= half:
+            base_idx = len(out) - half
+            for i in range(half):
+                v = int(out[base_idx + i] * hann_out[i] + samples[best_off + i] * hann_in[i])
+                if v > 32767:
+                    v = 32767
+                elif v < -32768:
+                    v = -32768
+                out[base_idx + i] = v
+        out.extend(samples[best_off + half : best_off + win])
+        cur_src_start = best_off
+        if in_pos + win >= n:
+            break
+    return out
+
+
+def time_stretch_wav_file(src_wav: str, dst_wav: str, speed: float) -> str:
+    """Kaynak mono 16-bit WAV dosyasını ses perdesini bozmadan hedef hızda dst_wav dosyasına yazar."""
+    if abs(speed - 1.0) < 0.02:
+        if os.path.abspath(src_wav) != os.path.abspath(dst_wav):
+            shutil.copy2(src_wav, dst_wav)
+        return dst_wav
+    with open(src_wav, "rb") as rf:
+        parsed = _parse_pcm_wav(rf.read())
+    if parsed is None:
+        if os.path.abspath(src_wav) != os.path.abspath(dst_wav):
+            shutil.copy2(src_wav, dst_wav)
+        return dst_wav
+    nch, sr, sw, raw = parsed
+    if nch != 1 or sw != 2:
+        if os.path.abspath(src_wav) != os.path.abspath(dst_wav):
+            shutil.copy2(src_wav, dst_wav)
+        return dst_wav
+    arr = array.array("h")
+    arr.frombytes(raw[: (len(raw) // 2) * 2])
+    if sys.byteorder == "big":
+        arr.byteswap()
+    stretched = wsola_time_stretch_samples(arr, sr, speed)
+    if sys.byteorder == "big":
+        stretched.byteswap()
+    _write_pcm_wav(stretched.tobytes(), dst_wav, sample_rate=sr, channels=1, sampwidth=2)
+    return dst_wav
 
 
 class _WinMMPlayer:
@@ -751,7 +683,7 @@ def _iter_unwrapped_sentence_spans(full_txt: str, max_chunk_chars: int = 280):
 
 def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
     """
-    Sayfadaki karakter listesinden (`chars`) PDF satır sarma boşluklarını (line-wrap) ve tireleri birleştirerek
+    Sayfadaki karakter listesinden (`chars`) PDF satır sarma boşluklarını ve tireleri birleştirerek
     akıcı cümle sınırları çıkarır; kapsayıcı `(lo, hi)` indeksleriyle döndürür.
     """
     if not chars or start_lo >= len(chars):
@@ -881,7 +813,7 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
 
 
 class WindowsTTSEngine:
-    """Gemini Neural AI + Çevrimdışı Piper Nöral + Windows WinRT/SAPI çok katmanlı sesli okuma yöneticisi."""
+    """Gemini Doğal Kadın Sesi + WSOLA hız ölçekleyici + çevrimdışı Windows yedek ses motoru."""
 
     AUTO_VOICE_ID = "__auto__"
 
@@ -946,17 +878,9 @@ class WindowsTTSEngine:
         try:
             res = self._rpc({"cmd": "voices"})
             voices = list(res.get("voices") or [])
-            for v in voices:
-                lg = str(v.get("lang", "")).lower()
-                g = str(v.get("gender", "")).lower()
-                g_tr = "Kadın" if g == "female" else ("Erkek" if g == "male" else "")
-                lg_tr = "Türkçe" if lg.startswith("tr") else ("İngilizce" if lg.startswith("en") else v.get("lang", ""))
-                tag = f"{lg_tr} {g_tr}".strip()
-                v["label"] = f"💻 {v['name']} ({tag})" if tag else f"💻 {v['name']}"
             voices.sort(
                 key=lambda v: (
                     0 if str(v.get("lang", "")).lower().startswith("tr") else (1 if str(v.get("lang", "")).lower().startswith("en") else 2),
-                    0 if "natural" in str(v.get("name", "")).lower() else 1,
                     str(v.get("name", "")),
                 )
             )
@@ -966,44 +890,22 @@ class WindowsTTSEngine:
             return []
 
     def list_voices(self) -> list[dict]:
-        """Kullanılabilir en doğal (Gemini AI + Piper Çevrimdışı Nöral + Windows) Kadın/Erkek seslerini listeler."""
-        has_gem = bool(_read_gemini_api_key())
-        piper_vs = get_installed_piper_voices()
-        win_vs = self._list_local_windows_voices()
-
-        out: list[dict] = []
-        if has_gem or piper_vs:
-            out.append({
-                "id": self.AUTO_VOICE_ID,
-                "name": "🌟 Otomatik (En Doğal İnsan Sesi)",
+        """Yalnızca gerçekçi doğal kadın sesini (çevrimdışıysa Windows yedek) döndürür."""
+        if _read_gemini_api_key():
+            return [{
+                "id": "gemini::Aoede",
+                "name": "✨ Doğal Kadın Sesi (TR / EN)",
                 "lang": "tr/en",
-                "engine": "auto",
-            })
-        else:
-            out.append({
-                "id": self.AUTO_VOICE_ID,
-                "name": "Otomatik (TR / EN Akıllı)",
-                "lang": "tr/en",
-                "engine": "auto",
-            })
-
-        if has_gem:
-            out.extend(_GEMINI_VOICES)
-
-        for pv in piper_vs:
-            out.append(pv)
-
-        out.append({
-            "id": "win::auto",
-            "name": "💻 Windows Yerleşik (TR Erkek / EN Kadın)",
+                "gender": "female",
+                "engine": "gemini",
+            }]
+        return [{
+            "id": self.AUTO_VOICE_ID,
+            "name": "Kadın / Sistem Sesi (Çevrimdışı)",
             "lang": "tr/en",
+            "gender": "female",
             "engine": "win_auto",
-        })
-        for wv in win_vs:
-            item = dict(wv)
-            item["name"] = wv.get("label", wv["name"])
-            out.append(item)
-        return out
+        }]
 
     def _pick_best_local_voice_for_lang(self, lang: str) -> dict | None:
         voices = self._list_local_windows_voices()
@@ -1015,40 +917,19 @@ class WindowsTTSEngine:
             return cand[0]
         return voices[0]
 
-    def _synthesize_piper_wav(self, text: str, wav_path: str, model_path: str, rate: float) -> bool:
-        exe_p = get_piper_exe_path()
-        if not os.path.isfile(exe_p) or not os.path.isfile(model_path):
-            return False
-        length_scale = max(0.45, min(2.0, 1.0 / max(0.5, float(rate))))
-        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-        res = subprocess.run(
-            [exe_p, "--model", model_path, "--output_file", wav_path, "--length_scale", f"{length_scale:.2f}"],
-            input=text,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=25,
-            creationflags=no_win,
+    def _synthesize_gemini_base_wav(self, text: str, base_wav_path: str, lang: str, api_key: str) -> bool:
+        """Doğal kadın sesini (Aoede) 1.0x hızda sentezler; hız değiştirme WSOLA ile yerelde yapılır."""
+        style_cue = (
+            "Bu Türkçe metni doğal, akıcı, sıcak ve anlaşılır bir kadın spiker tonlamasıyla oku:"
+            if lang == "tr"
+            else "Read this English text naturally, warmly, and fluidly like a human female narrator:"
         )
-        if res.returncode == 0 and os.path.isfile(wav_path) and os.path.getsize(wav_path) > 500:
-            _trim_wav_silence(wav_path, lead_ms=20, tail_ms=70)
-            return True
-        return False
-
-    def _synthesize_gemini_tts_wav(self, text: str, wav_path: str, voice_name: str, lang: str, api_key: str, rate: float = 1.0) -> bool:
-        if lang == "tr":
-            speed_note = "sakin ve tane tane" if rate < 0.92 else ("biraz hızlı ve enerjik" if rate > 1.15 else "doğal, akıcı ve sıcak")
-            style_cue = f"Bu Türkçe metni {speed_note} gerçek bir insan spiker tonlamasıyla oku:"
-        else:
-            speed_note = "calmly and slowly" if rate < 0.92 else ("briskly and clearly" if rate > 1.15 else "naturally, warmly, and fluidly")
-            style_cue = f"Read this English text {speed_note} like a natural human narrator:"
-
         body = {
             "contents": [{"parts": [{"text": f"{style_cue} {text}"}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name or "Aoede"}}
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}
                 },
             },
         }
@@ -1070,8 +951,8 @@ class WindowsTTSEngine:
                     mime = str(inl.get("mimeType") or "").lower()
                     m_rate = re.search(r"rate=(\d+)", mime)
                     sr = int(m_rate.group(1)) if m_rate else 24000
-                    _write_pcm_wav(pcm, wav_path, sample_rate=sr, channels=1, sampwidth=2)
-                    _trim_wav_silence(wav_path, lead_ms=20, tail_ms=70)
+                    _write_pcm_wav(pcm, base_wav_path, sample_rate=sr, channels=1, sampwidth=2)
+                    _trim_wav_silence(base_wav_path, lead_ms=20, tail_ms=70)
                     return True
         return False
 
@@ -1092,36 +973,24 @@ class WindowsTTSEngine:
         lang = fl if fl in ("tr", "en") else detect_sentence_lang(raw_txt, page_lang_hint=page_lang_hint)
         norm_txt = normalize_speech_text(raw_txt, lang=lang) or raw_txt
         chosen = voice_id or self._voice_id or self.AUTO_VOICE_ID
+        speed = max(0.5, min(2.0, float(rate)))
 
-        # 1) Açıkça Piper seçildiyse veya Otomatik modda yerel Piper kuruluysa
-        piper_map = {pv["id"]: pv for pv in get_installed_piper_voices()}
-        if chosen.startswith("piper::"):
-            pv = piper_map.get(chosen)
-            if pv and self._synthesize_piper_wav(norm_txt, wav_path, pv["model_path"], rate):
-                return wav_path
-            chosen = self.AUTO_VOICE_ID
-
-        if chosen == self.AUTO_VOICE_ID and piper_map:
-            pref_id = "piper::tr_female" if lang == "tr" else "piper::en_female"
-            alt_id = "piper::tr_male" if lang == "tr" else "piper::en_male"
-            pv = piper_map.get(pref_id) or piper_map.get(alt_id)
-            if pv and self._synthesize_piper_wav(norm_txt, wav_path, pv["model_path"], rate):
-                return wav_path
-
-        # 2) Açıkça Gemini seçildiyse veya Otomatik modda Gemini anahtarı varsa (insan doğallığı önceliği!)
+        os.makedirs(self._tmp_dir, exist_ok=True)
         api_k = _read_gemini_api_key()
-        if chosen.startswith("gemini::") or (chosen == self.AUTO_VOICE_ID and api_k):
-            g_voice = chosen.split("::", 1)[1].strip() if chosen.startswith("gemini::") else "Aoede"
-            if api_k:
-                try:
-                    if self._synthesize_gemini_tts_wav(norm_txt, wav_path, g_voice, lang, api_k, rate=float(rate)):
-                        return wav_path
-                except Exception:
-                    pass
-            chosen = "win::auto"
+        if (chosen.startswith("gemini::") or chosen == self.AUTO_VOICE_ID) and api_k:
+            h_base = hashlib.md5(f"aoede|{lang}|{norm_txt}".encode("utf-8")).hexdigest()[:12]
+            base_wav = os.path.join(self._tmp_dir, f"base_{h_base}.wav")
+            try:
+                if not (os.path.isfile(base_wav) and os.path.getsize(base_wav) > 512):
+                    self._synthesize_gemini_base_wav(norm_txt, base_wav, lang, api_k)
+                if os.path.isfile(base_wav) and os.path.getsize(base_wav) > 512:
+                    time_stretch_wav_file(base_wav, wav_path, speed)
+                    return wav_path
+            except Exception:
+                pass
 
-        # 3) Windows WinRT / SAPI5 yerel yedek
-        eff_voice_id = "" if chosen in ("", self.AUTO_VOICE_ID, "win::auto") else chosen
+        # Çevrimdışı / yedek Windows sentezleyici
+        eff_voice_id = "" if chosen in ("", self.AUTO_VOICE_ID, "win::auto") or chosen.startswith("gemini::") else chosen
         eff_voice_obj: dict | None = None
         if not eff_voice_id:
             eff_voice_obj = self._pick_best_local_voice_for_lang(lang)
@@ -1144,7 +1013,7 @@ class WindowsTTSEngine:
             "ssml": ssml,
             "wav": wav_path,
             "voice_id": eff_voice_id,
-            "rate": float(rate),
+            "rate": speed,
         })
         _trim_wav_silence(wav_path)
         return wav_path
@@ -1180,7 +1049,7 @@ class WindowsTTSEngine:
         on_error: Callable[[int, str], None] | None = None,
         session_gen_cb: Callable[[int], None] | None = None,
     ):
-        """Cümle kuyruğunu paralel önden sentezleme (2 slot lookahead) ve aktör tabanlı WinMM ile oynatır."""
+        """Cümle kuyruğunu önden sentezleme (2 slot) ve WSOLA anlık hız kontrolüyle oynatır."""
         self.stop()
         with self._ctrl_lock:
             self._session_gen += 1
@@ -1244,16 +1113,12 @@ class WindowsTTSEngine:
                     if on_item is not None:
                         on_item(gen, idx, item)
 
-                    # Sonraki 2 cümleyi paralel arka planda hazırla
                     _ensure_prefetched(idx + 1)
                     _ensure_prefetched(idx + 2)
 
                     cur_key = (idx, self._voice_id, self._rate, self._forced_lang)
                     fut = futures.pop(cur_key, None)
-                    if fut is not None:
-                        wav_p = fut.result()
-                    else:
-                        wav_p = _synth_slot(idx, self._voice_id, self._rate, self._forced_lang)
+                    wav_p = fut.result() if fut is not None else _synth_slot(idx, self._voice_id, self._rate, self._forced_lang)
 
                     if self._stopped or self._session_gen != gen:
                         return

@@ -1944,33 +1944,14 @@ class ReaderToolbarMixin:
         self._tts_lbl_voice.pack(side="left", padx=(0, 4))
         self.cmb_tts_voice = ctk.CTkComboBox(
             row,
-            values=["🌟 Otomatik (En Doğal İnsan Sesi)"],
-            width=240,
+            values=["✨ Doğal Kadın Sesi (TR / EN)"],
+            width=210,
             height=26,
             state="readonly",
             command=self._on_tts_voice_change,
         )
-        self.cmb_tts_voice.set("🌟 Otomatik (En Doğal İnsan Sesi)")
-        self.cmb_tts_voice.pack(side="left", padx=(0, 6))
-
-        self.btn_tts_dl_piper = ctk.CTkButton(
-            row,
-            text="⬇ Nöral Ses İndir",
-            width=120,
-            height=26,
-            corner_radius=6,
-            fg_color=COLORS["peach_bg"],
-            hover_color=COLORS["peach_hover"],
-            text_color=COLORS["peach_text"],
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            command=self._start_piper_pack_download,
-        )
-        if not is_piper_pack_ready():
-            self.btn_tts_dl_piper.pack(side="left", padx=(0, 8))
-        ModernTooltip(
-            self.btn_tts_dl_piper,
-            "İnternetsiz ve ücretsiz çalışan insan seslerini (Türkçe & İngilizce Kadın/Erkek) bir kez indirip kurar.",
-        )
+        self.cmb_tts_voice.set("✨ Doğal Kadın Sesi (TR / EN)")
+        self.cmb_tts_voice.pack(side="left", padx=(0, 10))
 
         self.lbl_tts_status = ctk.CTkLabel(
             row,

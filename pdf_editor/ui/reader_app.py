@@ -239,7 +239,6 @@ class SumatraPDFReaderApp(
         self._tts_items: list[dict] = []
         self._tts_cur_idx: int = 0
         self._tts_ui_gen: int = 0
-        self._tts_piper_dl_running: bool = False
         self._startup_jobs: list[str] = []
         self.tools_window = None
 
