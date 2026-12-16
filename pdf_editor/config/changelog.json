@@ -1,5 +1,14 @@
 [
   {
+    "version": "3.2.2",
+    "date": "2026-12-16",
+    "title": "Uzaktan Güncelleme Döngüsü Düzeltmesi (Kurulu EXE Uyumluluğu)",
+    "highlights": [
+      "Kurulu EXE'de (v2.2.x / v2.3.0 çalışma zamanı) bulunmayan stdlib 'wave' modül bağımlılığı kaldırılarak saf struct tabanlı WAV okuyucu/yazıcıya geçildi; böylece v3.2.x uzaktan güncellemesi artık geri sarma (rollback) olmadan ilk seferde devreye giriyor.",
+      "Güncelleme paketleyicisine (build_release_update_artifacts) kurulu EXE PYZ arşivi ile otomatik modül uyumluluk denetimi ve Windows için temiz bağımsız yeniden başlatma (DETACHED_PROCESS) eklendi."
+    ]
+  },
+  {
     "version": "3.2.1",
     "date": "2026-12-15",
     "title": "Akıcı Çift Dilli Sesli Okuma, Alan Seçmeli Tablo → Excel & Normal Tema Geçişi",

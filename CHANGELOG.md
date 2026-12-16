@@ -3,6 +3,11 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.2.2 — Uzaktan Güncelleme Döngüsü Düzeltmesi (Kurulu EXE Uyumluluğu) (2026-12-16)
+
+- Kurulu EXE'de (v2.2.x / v2.3.0 çalışma zamanı) bulunmayan stdlib 'wave' modül bağımlılığı kaldırılarak saf struct tabanlı WAV okuyucu/yazıcıya geçildi; böylece v3.2.x uzaktan güncellemesi artık geri sarma (rollback) olmadan ilk seferde devreye giriyor.
+- Güncelleme paketleyicisine (build_release_update_artifacts) kurulu EXE PYZ arşivi ile otomatik modül uyumluluk denetimi ve Windows için temiz bağımsız yeniden başlatma (DETACHED_PROCESS) eklendi.
+
 ## v3.2.1 — Akıcı Çift Dilli Sesli Okuma, Alan Seçmeli Tablo → Excel & Normal Tema Geçişi (2026-12-15)
 
 - Daha Akıcı Türkçe & İngilizce Sesli Okuma (TTS): PDF satır kırılımlarını ve tireli kelimeleri otomatik birleştirme, kısaltma/ondalık sayı bölünmesini önleme, cümle dili tespitiyle Türkçe ve İngilizce metinleri ayrı yerel/doğal seslere yönlendirme, WAV sessizlik kırpma, SSML nefes durakları, arka planda sonraki cümleyi önden hazırlama (lookahead prefetch) ve isteğe bağlı Gemini Doğal AI ses desteği eklendi.

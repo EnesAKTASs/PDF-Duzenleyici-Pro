@@ -104,6 +104,14 @@ except Exception:
         if _ACTIVE_FINDER in sys.meta_path:
             sys.meta_path.remove(_ACTIVE_FINDER)
         bad_dir = os.environ.pop("PDFPRO_OVERLAY_DIR", "")
+        if bad_dir and os.path.isdir(bad_dir):
+            try:
+                import traceback
+                log_p = os.path.join(os.path.dirname(bad_dir), "overlay_rollback.log")
+                with open(log_p, "w", encoding="utf-8") as lf:
+                    lf.write(traceback.format_exc())
+            except Exception:
+                pass
         for mod_name in [m for m in list(sys.modules) if m == "pdf_editor" or m.startswith("pdf_editor.")]:
             sys.modules.pop(mod_name, None)
         if bad_dir and os.path.isdir(bad_dir):

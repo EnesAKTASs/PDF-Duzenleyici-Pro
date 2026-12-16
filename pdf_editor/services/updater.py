@@ -768,6 +768,7 @@ class RemoteUpdaterService:
             progress_cb(0.95, "Yeni sürüm devreye alınıyor...")
 
         shutil.rmtree(backup_dir, ignore_errors=True)
+        shutil.rmtree(os.path.join(update_root, "app_update_rollback"), ignore_errors=True)
         try:
             if os.path.isdir(final_dir):
                 os.replace(final_dir, backup_dir)
@@ -885,7 +886,85 @@ def launch_restart_or_installer(
         cmd = [sys.executable, main_script]
     if reopen_pdf_path and os.path.isfile(reopen_pdf_path):
         cmd.append(reopen_pdf_path)
-    subprocess.Popen(cmd, close_fds=True)
+    popen_kw: dict = {"close_fds": True}
+    if sys.platform == "win32":
+        popen_kw["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        )
+    subprocess.Popen(cmd, **popen_kw)
+
+
+def _validate_overlay_imports_for_frozen_runtime(pkg_src: str) -> None:
+    """Yayınlanacak kod paketinin mevcut dondurulmuş EXE içinde eksik modül içe aktarmadığını doğrular."""
+    import ast
+    import zipfile as _zf
+
+    exe_cand = os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+        "Programs",
+        "PDF Duzenleyici Pro",
+        "PDF Duzenleyici Pro.exe",
+    )
+    avail: set[str] | None = None
+    if os.path.isfile(exe_cand):
+        try:
+            from PyInstaller.archive.readers import CArchiveReader
+
+            arch = CArchiveReader(exe_cand)
+            pyz = arch.open_embedded_archive("PYZ.pyz")
+            avail = set(arch.toc.keys()) | set(pyz.toc.keys()) | set(sys.builtin_module_names)
+            base_lib = os.path.join(os.path.dirname(exe_cand), "_internal", "base_library.zip")
+            if os.path.isfile(base_lib):
+                with _zf.ZipFile(base_lib) as bz:
+                    for n in bz.namelist():
+                        avail.add(n.replace("/", ".").removesuffix(".pyc").removesuffix(".__init__"))
+            internal_dir = os.path.join(os.path.dirname(exe_cand), "_internal")
+            for root, _dirs, files in os.walk(internal_dir):
+                rel_d = os.path.relpath(root, internal_dir)
+                for fn in files:
+                    if fn.endswith(".pyd"):
+                        mod = fn.split(".")[0]
+                        if rel_d != ".":
+                            mod = rel_d.replace(os.sep, ".") + "." + mod
+                        avail.add(mod)
+        except Exception:
+            avail = None
+
+    known_unbundled = {"wave", "uuid", "http.server", "venv", "ensurepip", "turtle", "pdb", "doctest", "unittest"}
+    for root, dirs, files in os.walk(pkg_src):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            full_p = os.path.join(root, fn)
+            with open(full_p, "r", encoding="utf-8") as sf:
+                tree = ast.parse(sf.read(), filename=full_p)
+            rel_p = os.path.relpath(full_p, pkg_src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name == "_validate_overlay_imports_for_frozen_runtime":
+                    continue
+                if getattr(node, "lineno", 0) and rel_p.replace("\\", "/") == "services/updater.py":
+                    # _validate_overlay_imports_for_frozen_runtime yalnizca gelistirme derlemesinde cagrilir
+                    val_def = next(
+                        (fn for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef) and fn.name == "_validate_overlay_imports_for_frozen_runtime"),
+                        None,
+                    )
+                    if val_def is not None and val_def.lineno <= node.lineno <= (val_def.end_lineno or node.lineno):
+                        continue
+                mods: list[str] = []
+                if isinstance(node, ast.Import):
+                    mods.extend(a.name for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    mods.append(node.module)
+                for m in mods:
+                    if m == "__future__" or m.startswith("pdf_editor"):
+                        continue
+                    top = m.split(".")[0]
+                    if m in known_unbundled or top in known_unbundled:
+                        raise RuntimeError(f"EXE içinde bulunmayan modül tespit edildi: {m} ({rel_p}:{node.lineno})")
+                    if avail is not None and m not in avail and top not in avail:
+                        raise RuntimeError(f"Kurulu EXE PYZ arşivinde eksik modül: {m} ({rel_p}:{node.lineno})")
 
 
 def build_release_update_artifacts(
@@ -905,6 +984,8 @@ def build_release_update_artifacts(
     pkg_src = os.path.join(project_root, "pdf_editor")
     if not os.path.isdir(pkg_src):
         raise FileNotFoundError(f"pdf_editor paket klasörü bulunamadı: {pkg_src}")
+
+    _validate_overlay_imports_for_frozen_runtime(pkg_src)
 
     os.makedirs(out_dir, exist_ok=True)
     changelog_p = os.path.join(pkg_src, "config", "changelog.json")

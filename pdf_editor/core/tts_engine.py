@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from html import escape as _xml_escape
 from typing import Callable
@@ -284,19 +284,63 @@ def build_speech_ssml(norm_text: str, lang: str = "tr", *, voice_name: str = "")
     )
 
 
+def _parse_pcm_wav(wav_bytes: bytes) -> tuple[int, int, int, bytes] | None:
+    """Harici wave modülü olmadan RIFF/WAVE PCM başlığını ve örnek verisini çözer."""
+    if len(wav_bytes) < 44 or wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        return None
+    nch = 0
+    sr = 0
+    bps = 0
+    data_bytes = b""
+    pos = 12
+    total_len = len(wav_bytes)
+    while pos + 8 <= total_len:
+        cid = wav_bytes[pos : pos + 4]
+        csz = struct.unpack_from("<I", wav_bytes, pos + 4)[0]
+        c_start = pos + 8
+        c_end = min(total_len, c_start + csz)
+        if cid == b"fmt " and c_end - c_start >= 16:
+            _fmt, nch, sr, _br, _ba, bps = struct.unpack_from("<HHIIHH", wav_bytes, c_start)
+        elif cid == b"data":
+            data_bytes = wav_bytes[c_start:c_end]
+        pos = c_start + csz + (csz & 1)
+    if nch <= 0 or sr <= 0 or bps != 16 or not data_bytes:
+        return None
+    return nch, sr, bps // 8, data_bytes
+
+
+def _write_pcm_wav(pcm_bytes: bytes, out_path: str, sample_rate: int = 24000, channels: int = 1, sampwidth: int = 2) -> None:
+    """Harici wave modülüne ihtiyaç duymadan standart RIFF/PCM .wav dosyası yazar."""
+    byte_rate = sample_rate * channels * sampwidth
+    block_align = channels * sampwidth
+    bits_per_sample = sampwidth * 8
+    data_sz = len(pcm_bytes)
+    hdr = (
+        b"RIFF"
+        + struct.pack("<I", 36 + data_sz)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, channels, sample_rate, byte_rate, block_align, bits_per_sample)
+        + b"data"
+        + struct.pack("<I", data_sz)
+    )
+    with open(out_path, "wb") as wf:
+        wf.write(hdr)
+        wf.write(pcm_bytes)
+
+
 def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25, tail_ms: int = 85) -> None:
     """Windows ses sentezleyicisinin WAV başı ve sonuna eklediği gereksiz ~400ms sessizliği kırpar."""
     try:
-        with wave.open(wav_path, "rb") as wf:
-            nch = wf.getnchannels()
-            sw = wf.getsampwidth()
-            rate = wf.getframerate()
-            nframes = wf.getnframes()
-            if sw != 2 or nframes <= 0 or rate <= 0:
-                return
-            raw = wf.readframes(nframes)
+        with open(wav_path, "rb") as wf:
+            parsed = _parse_pcm_wav(wf.read())
+        if parsed is None:
+            return
+        nch, rate, sw, raw = parsed
+        nframes = len(raw) // (nch * sw)
+        if nframes <= 0:
+            return
         samples = array.array("h")
-        samples.frombytes(raw)
+        samples.frombytes(raw[: nframes * nch * sw])
         if sys.byteorder == "big":
             samples.byteswap()
         total = len(samples)
@@ -324,11 +368,7 @@ def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25,
         if sys.byteorder == "big":
             sliced.byteswap()
         tmp_p = wav_path + ".trim"
-        with wave.open(tmp_p, "wb") as out_wf:
-            out_wf.setnchannels(nch)
-            out_wf.setsampwidth(sw)
-            out_wf.setframerate(rate)
-            out_wf.writeframes(sliced.tobytes())
+        _write_pcm_wav(sliced.tobytes(), tmp_p, sample_rate=rate, channels=nch, sampwidth=sw)
         os.replace(tmp_p, wav_path)
     except Exception:
         try:
@@ -336,14 +376,6 @@ def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25,
                 os.remove(wav_path + ".trim")
         except Exception:
             pass
-
-
-def _write_pcm_wav(pcm_bytes: bytes, out_path: str, sample_rate: int = 24000, channels: int = 1, sampwidth: int = 2) -> None:
-    with wave.open(out_path, "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(sampwidth)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm_bytes)
 
 
 class _WinMMPlayer:
