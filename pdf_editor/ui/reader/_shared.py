@@ -97,12 +97,12 @@ from pdf_editor.core.signatures import (
     copy_pil_image_to_clipboard,
 )
 from pdf_editor.core.table_export import (
-    _render_region_for_table_ocr,
     export_tables_to_csv,
     export_tables_to_xlsx,
     extract_tables_from_document,
     extract_tables_from_page,
     extract_tables_from_region_image,
+    render_region_for_table_ocr,
     tables_to_tsv,
 )
 from pdf_editor.core.tts_engine import (

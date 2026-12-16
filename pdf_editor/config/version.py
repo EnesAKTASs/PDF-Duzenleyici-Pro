@@ -3,7 +3,7 @@
 import os
 
 # Bu sürüm her uzaktan kod güncellemesinde (guncelleme_yayinla.py ile) artırılır.
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.3.2"
 
 # PyInstaller ikili (binary/DLL) çalışma zamanı taban sürümü.
 # Yalnızca yeni bir C/Python kütüphanesi eklendiğinde artırılır; aynı kaldığı sürece

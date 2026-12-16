@@ -276,6 +276,20 @@ class SumatraPDFReaderApp(
         srv = SingleInstanceServer(self._on_external_instance_message)
         if srv.start():
             self._single_instance_server = srv
+            self._startup_jobs.append(self.after(220, self._poll_ipc_dispatcher_idle))
+
+    def _poll_ipc_dispatcher_idle(self):
+        if not self.winfo_exists() or self._single_instance_server is None:
+            return
+        try:
+            if not self._ui_dispatcher._polling and not self._ui_dispatcher._queue.empty():
+                self._ui_dispatcher._drain()
+        except Exception:
+            pass
+        try:
+            self._startup_jobs.append(self.after(220, self._poll_ipc_dispatcher_idle))
+        except Exception:
+            pass
 
     def _on_external_instance_message(self, cmd: str, path: str):
         self._ui_dispatcher.post(self._handle_external_open_request, cmd, path)

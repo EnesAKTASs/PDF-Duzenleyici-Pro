@@ -1284,6 +1284,10 @@ class ReaderTranslationOcrMixin:
     def _on_escape_key(self, _event=None):
         if getattr(self, "_file_menu_open", False):
             self.close_file_menu()
+        elif getattr(self, "_active_crop_box", None) is not None:
+            self._active_crop_box = None
+            self.canvas.delete("active_crop_preview")
+            self.set_interaction_mode("select")
         elif getattr(self, "_active_measure", None) is not None:
             self._active_measure = None
             self.canvas.delete("active_measure_preview")
@@ -1488,10 +1492,14 @@ class ReaderTranslationOcrMixin:
     def _populate_tts_voices_async(self):
         eng = self._ensure_tts_engine()
         self._tts_voice_map = getattr(self, "_tts_voice_map", {})
+        self._ui_dispatcher.begin_work()
 
         def _worker():
-            voices = eng.list_voices()
-            self._ui_dispatcher.post(self._on_tts_voices_loaded, voices)
+            try:
+                voices = eng.list_voices()
+                self._ui_dispatcher.post(self._on_tts_voices_loaded, voices)
+            finally:
+                self._ui_dispatcher.post(self._ui_dispatcher.end_work)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1622,6 +1630,15 @@ class ReaderTranslationOcrMixin:
         if hasattr(self, "lbl_tts_status"):
             self.lbl_tts_status.configure(text="⏳ Ses hazırlanıyor...")
 
+        def _tts_done(g):
+            self._ui_dispatcher.post(self._on_tts_finished, g)
+            self._ui_dispatcher.post(self._ui_dispatcher.end_work)
+
+        def _tts_err(g, err):
+            self._ui_dispatcher.post(self._on_tts_error, g, err)
+            self._ui_dispatcher.post(self._ui_dispatcher.end_work)
+
+        self._ui_dispatcher.begin_work()
         eng.speak_queue(
             queue,
             voice_id=self._selected_tts_voice_id(),
@@ -1629,8 +1646,8 @@ class ReaderTranslationOcrMixin:
             forced_lang=self._selected_tts_lang(),
             session_gen_cb=lambda g: setattr(self, "_tts_ui_gen", g),
             on_item=lambda g, idx, item: self._ui_dispatcher.post(self._on_tts_sentence_progress, g, idx, item),
-            on_done=lambda g: self._ui_dispatcher.post(self._on_tts_finished, g),
-            on_error=lambda g, err: self._ui_dispatcher.post(self._on_tts_error, g, err),
+            on_done=_tts_done,
+            on_error=_tts_err,
         )
 
     def toggle_read_aloud_play_pause(self):

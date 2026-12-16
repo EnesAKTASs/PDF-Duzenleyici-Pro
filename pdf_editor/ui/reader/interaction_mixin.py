@@ -370,6 +370,21 @@ class ReaderInteractionMixin:
         else:
             self._set_canvas_cursor("xterm")
 
+    def _find_nearest_page_for_crop(self, cx: float, cy: float, max_pad: float = 32.0) -> int | None:
+        exact = self._find_page_at(cx, cy)
+        if exact is not None:
+            return exact
+        best_i = None
+        best_d2 = max_pad * max_pad
+        for i, p in enumerate(self._rendered_pages):
+            dx = max(p["x"] - cx, 0.0, cx - (p["x"] + p["w"]))
+            dy = max(p["y"] - cy, 0.0, cy - (p["y"] + p["h"]))
+            d2 = dx * dx + dy * dy
+            if d2 <= best_d2:
+                best_d2 = d2
+                best_i = i
+        return best_i
+
     def _on_canvas_left_down(self, event):
         if self._space_pan_down:
             self._on_pan_start(event)
@@ -378,6 +393,8 @@ class ReaderInteractionMixin:
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
         p_idx = self._find_page_at(cx, cy)
+        if p_idx is None and self.interaction_mode in ("snapshot", "redact", "table_crop"):
+            p_idx = self._find_nearest_page_for_crop(cx, cy)
 
         if p_idx is None:
             self._clear_selection()
@@ -1114,31 +1131,49 @@ class ReaderInteractionMixin:
                 p_br = pymupdf.Point(rx1 - ox, ry1 - oy) * inv_mat
                 disp_r = pymupdf.Rect(min(p_tl.x, p_br.x), min(p_tl.y, p_br.y), max(p_tl.x, p_br.x), max(p_tl.y, p_br.y))
                 pg_idx = p_entry["page_idx"]
+                diag: dict = {}
                 pg = self.doc[pg_idx]
                 try:
                     found = extract_tables_from_page(
-                        pg, page_idx=pg_idx, clip_disp_rect=disp_r, allow_raster_fallback=False,
+                        pg, page_idx=pg_idx, clip_disp_rect=disp_r, allow_raster_fallback=False, diagnostics=diag,
                     )
-                    region_img = None if found else _render_region_for_table_ocr(pg, disp_r)
+                    region_img = None if found else render_region_for_table_ocr(pg, disp_r)
                 finally:
                     del pg
                 self.set_interaction_mode("select")
                 if found:
-                    self.open_table_export_dialog(initial_tables=found, skip_auto_scan=True)
+                    self.open_table_export_dialog(initial_tables=found, skip_auto_scan=True, diag_info=diag)
                 elif region_img is not None:
-                    self.status_label.configure(text="⏳ Görsel tablo analiz ediliyor (AI Vision / OCR)...")
+                    req_gen = getattr(self, "_table_crop_gen", 0) + 1
+                    self._table_crop_gen = req_gen
+                    req_doc_id = id(self.doc)
                     req_doc_path = self.doc_path
+                    self.status_label.configure(text="⏳ Görsel tablo analiz ediliyor (AI Vision / Piksel-OCR)...")
+                    self._ui_dispatcher.begin_work()
 
-                    def _raster_worker(im=region_img, p_i=pg_idx, b_t=tuple(disp_r), dp=req_doc_path):
+                    def _raster_worker(
+                        im=region_img,
+                        p_i=pg_idx,
+                        b_t=tuple(disp_r),
+                        dp=req_doc_path,
+                        did=req_doc_id,
+                        rgen=req_gen,
+                    ):
+                        w_diag: dict = {}
                         try:
-                            tbls = extract_tables_from_region_image(im, page_idx=p_i, bbox=b_t)
-                        except Exception:
+                            tbls = extract_tables_from_region_image(
+                                im, page_idx=p_i, bbox=b_t, diagnostics=w_diag,
+                            )
+                        except Exception as w_exc:
                             tbls = []
-                        self._ui_dispatcher.post(self._on_raster_table_extracted, tbls, dp)
+                            w_diag["ai_error"] = str(w_exc)
+                        finally:
+                            self._ui_dispatcher.post(self._on_raster_table_extracted, tbls, dp, did, rgen, w_diag)
+                            self._ui_dispatcher.post(self._ui_dispatcher.end_work)
 
                     threading.Thread(target=_raster_worker, daemon=True).start()
                 else:
-                    self.open_table_export_dialog(initial_tables=[], skip_auto_scan=True)
+                    self.open_table_export_dialog(initial_tables=[], skip_auto_scan=True, diag_info=diag)
             except Exception as err:
                 messagebox.showerror("Tablo Çıkarma Hatası", f"Seçilen alandan tablo okunamadı:\n{err}")
             return
@@ -1288,8 +1323,19 @@ class ReaderInteractionMixin:
             return
         self.set_interaction_mode("table_crop")
 
-    def _on_raster_table_extracted(self, tables: list[dict], req_doc_path: str | None = None):
+    def _on_raster_table_extracted(
+        self,
+        tables: list[dict],
+        req_doc_path: str | None = None,
+        req_doc_id: int | None = None,
+        req_gen: int | None = None,
+        diag_info: dict | None = None,
+    ):
         if not self.winfo_exists() or self.doc is None:
+            return
+        if req_gen is not None and req_gen != getattr(self, "_table_crop_gen", req_gen):
+            return
+        if req_doc_id is not None and req_doc_id != id(self.doc):
             return
         if req_doc_path and self.doc_path and req_doc_path != self.doc_path:
             return
@@ -1298,10 +1344,19 @@ class ReaderInteractionMixin:
             via = "AI Vision" if strat == "ai_vision" else "Piksel-OCR"
             self.status_label.configure(text=f"✓ Görsel tablo çıkarıldı ({via}: {tables[0]['row_count']}×{tables[0]['col_count']}).")
         else:
-            self.status_label.configure(text="⚠ Seçilen görselde tablo algılanamadı.")
-        self.open_table_export_dialog(initial_tables=tables, skip_auto_scan=True)
+            err_hint = (diag_info or {}).get("ai_error", "")
+            if err_hint:
+                self.status_label.configure(text=f"⚠ Görsel tablo algılanamadı ({err_hint[:70]}).")
+            else:
+                self.status_label.configure(text="⚠ Seçilen görselde tablo algılanamadı.")
+        self.open_table_export_dialog(initial_tables=tables, skip_auto_scan=True, diag_info=diag_info)
 
-    def open_table_export_dialog(self, initial_tables: list[dict] | None = None, skip_auto_scan: bool = False):
+    def open_table_export_dialog(
+        self,
+        initial_tables: list[dict] | None = None,
+        skip_auto_scan: bool = False,
+        diag_info: dict | None = None,
+    ):
         if self.doc is None:
             messagebox.showinfo("Bilgi", "Önce tablolarını aktarmak istediğiniz PDF belgesini açın.")
             return
@@ -1323,6 +1378,8 @@ class ReaderInteractionMixin:
             self.doc_path or "",
             tables,
             on_start_crop_mode=lambda: self.set_interaction_mode("table_crop"),
+            diag_info=diag_info,
+            on_open_ai_settings=getattr(self, "open_translation_settings", None),
         )
 
     def open_header_footer_dialog(self):

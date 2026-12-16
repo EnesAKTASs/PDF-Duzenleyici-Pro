@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.3.2 — Tablo → Excel Motoru Derin Hata Giderimi, Rotasyon/CropBox Uyumu & Çevrimdışı OCR İyileştirmesi (2026-12-16)
+
+- Görsel Tablo Çıkarma NameError & UiDispatcher Kilitlenmesi Çözüldü: _shared.py yıldızlı aktarımının (_render_region_for_table_ocr) gizli kalması nedeniyle görsel tabloların hata vermesi ve arka plan analiz işçisinin boşta beklerken (begin_work eksikliği) sonucu arayüze aktaramaması düzeltildi; artık seçim sonrası Tablo Önizleme penceresi 2–3 saniyede güvenilir şekilde açılıyor.
+- 4 Rotasyon (0°/90°/180°/270°) & CropBox Tam Uyumu: PyMuPDF'nin döndürülmüş sayfalarda koordinat uyuşmazlığı yarattığı get_text/get_drawings çağrıları display uzayına (rotation_matrix) taşındı; yan veya baş aşağı sayfalardaki tablolar, kısmi satır kırpımları, dış çerçeve içine gömülü çizgisiz tablolar ve bozuk kısmi OCR alt katmanlı görseller hatasız çıkarılıyor.
+- Güncel AI Vision & Güçlendirilmiş Çevrimdışı Piksel-OCR: Kullanımdan kalkmış gemini-2.5-flash yedeği yerine gemini-3.8-flash ve gemini-3.5-flash-lite + thinkingBudget optimizasyonu eklendi, koyu zeminli beyaz yazılı tablo başlıkları ters kontrastla çözümlendi ve Tablo Önizleme penceresine açık tanı mesajı + AI Ayarları kısayolu eklendi.
+
 ## v3.3.1 — Gerçek Hız Kontrolü (WSOLA) & Sade Doğal Kadın Sesi (2026-12-16)
 
 - Çalışan Gerçekçi Hızlandırma / Yavaşlatma (WSOLA): Ses çubuğundaki 0.8x–2.0x hız seçenekleri artık doğrudan saf Python WSOLA zaman ölçekleme motoruyla ses tonunu bozmadan konuşma hızını anında hızlandırıp yavaşlatıyor; okuma ortasında hız değiştirildiğinde ek API beklemesi olmadan mevcut cümleden hemen uygulanıyor.

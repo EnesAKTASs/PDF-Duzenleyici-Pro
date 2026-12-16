@@ -1,5 +1,15 @@
 [
   {
+    "version": "3.3.2",
+    "date": "2026-12-16",
+    "title": "Tablo → Excel Motoru Derin Hata Giderimi, Rotasyon/CropBox Uyumu & Çevrimdışı OCR İyileştirmesi",
+    "highlights": [
+      "Görsel Tablo Çıkarma NameError & UiDispatcher Kilitlenmesi Çözüldü: _shared.py yıldızlı aktarımının (_render_region_for_table_ocr) gizli kalması nedeniyle görsel tabloların hata vermesi ve arka plan analiz işçisinin boşta beklerken (begin_work eksikliği) sonucu arayüze aktaramaması düzeltildi; artık seçim sonrası Tablo Önizleme penceresi 2–3 saniyede güvenilir şekilde açılıyor.",
+      "4 Rotasyon (0°/90°/180°/270°) & CropBox Tam Uyumu: PyMuPDF'nin döndürülmüş sayfalarda koordinat uyuşmazlığı yarattığı get_text/get_drawings çağrıları display uzayına (rotation_matrix) taşındı; yan veya baş aşağı sayfalardaki tablolar, kısmi satır kırpımları, dış çerçeve içine gömülü çizgisiz tablolar ve bozuk kısmi OCR alt katmanlı görseller hatasız çıkarılıyor.",
+      "Güncel AI Vision & Güçlendirilmiş Çevrimdışı Piksel-OCR: Kullanımdan kalkmış gemini-2.5-flash yedeği yerine gemini-3.8-flash ve gemini-3.5-flash-lite + thinkingBudget optimizasyonu eklendi, koyu zeminli beyaz yazılı tablo başlıkları ters kontrastla çözümlendi ve Tablo Önizleme penceresine açık tanı mesajı + AI Ayarları kısayolu eklendi."
+    ]
+  },
+  {
     "version": "3.3.1",
     "date": "2026-12-16",
     "title": "Gerçek Hız Kontrolü (WSOLA) & Sade Doğal Kadın Sesi",

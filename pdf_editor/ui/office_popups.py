@@ -905,12 +905,33 @@ class HeaderFooterDialog(ctk.CTkToplevel):
 class TableExportDialog(ctk.CTkToplevel):
     """PDF'ten algılanan tabloları önizleyip Excel (.xlsx), CSV ve Panoya aktarma penceresi."""
 
-    def __init__(self, master, doc, doc_path: str, tables: list[dict], on_start_crop_mode):
+    _STRATEGY_BADGES = {
+        "lines_strict": "Çizgili PDF",
+        "lines": "Çizgili PDF",
+        "text": "Metin Hizalı",
+        "vector_grid": "Vektör Izgara",
+        "word_cluster": "Metin Kümeleme",
+        "ai_vision": "AI Vision",
+        "pixel_ocr": "Piksel OCR",
+    }
+
+    def __init__(
+        self,
+        master,
+        doc,
+        doc_path: str,
+        tables: list[dict],
+        on_start_crop_mode,
+        diag_info: dict | None = None,
+        on_open_ai_settings=None,
+    ):
         super().__init__(master)
         self.doc = doc
         self.doc_path = doc_path
         self.tables: list[dict] = list(tables)
         self._on_start_crop = on_start_crop_mode
+        self._diag_info: dict = dict(diag_info or {})
+        self._on_open_ai_settings = on_open_ai_settings
         self._cur_idx = 0
 
         self.title("PDF Tablosundan Excel / CSV Çıkar")
@@ -963,6 +984,30 @@ class TableExportDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             command=self._scan_all_pages,
         ).pack(side="right", padx=4, pady=8)
+
+        if self._on_open_ai_settings is not None:
+            ctk.CTkButton(
+                top,
+                text="⚙ AI Ayarları",
+                height=28,
+                corner_radius=7,
+                fg_color="#EEF2FF",
+                hover_color="#E0E7FF",
+                text_color="#3730A3",
+                font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+                command=self._open_ai_settings,
+            ).pack(side="right", padx=4, pady=8)
+
+        self.lbl_diag = ctk.CTkLabel(
+            self,
+            text="",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            text_color=COLORS.get("text_muted", "#6B7280"),
+            anchor="w",
+            wraplength=710,
+            justify="left",
+        )
+        self.lbl_diag.pack(fill="x", padx=16, pady=(0, 4))
 
         sel_row = ctk.CTkFrame(self, fg_color="transparent")
         sel_row.pack(fill="x", padx=14, pady=(0, 6))
@@ -1037,6 +1082,13 @@ class TableExportDialog(ctk.CTkToplevel):
         )
         self.btn_clip.pack(side="right")
 
+    def _open_ai_settings(self):
+        if callable(self._on_open_ai_settings):
+            try:
+                self._on_open_ai_settings()
+            except Exception:
+                pass
+
     def _choose_region_on_page(self):
         self.destroy()
         self._on_start_crop()
@@ -1044,8 +1096,11 @@ class TableExportDialog(ctk.CTkToplevel):
     def _scan_all_pages(self):
         if self.doc is None:
             return
+        self.lbl_summary.configure(text="⏳ Tüm sayfalar taranıyor...")
+        self.update_idletasks()
         found = extract_tables_from_document(self.doc)
         self.tables = found
+        self._diag_info = {}
         self._cur_idx = 0
         self._refresh_table_list()
 
@@ -1054,6 +1109,11 @@ class TableExportDialog(ctk.CTkToplevel):
             self.tree.delete(item)
         if not self.tables:
             self.lbl_summary.configure(text="⚠ Seçilen alanda tablo algılanamadı — 'Sayfadan Tablo Alanı Seç' ile tekrar çizin.")
+            ai_err = (self._diag_info or {}).get("ai_error", "").strip()
+            if ai_err:
+                self.lbl_diag.configure(text=f"Tanı bilgisi: AI Vision hatası ({ai_err}) ve çevrimdışı OCR hücre tespit edemedi. AI Ayarları'ndan anahtar/modelinizi kontrol edin veya tablo kenarlarını hafifçe dıştan seçin.")
+            else:
+                self.lbl_diag.configure(text="İpucu: Tabloyu tüm başlık ve sütunlarını kapsayacak şekilde biraz daha geniş seçmeyi deneyin; taranmış/görsel tablolarda AI Ayarları doğruluk sağlar.")
             self.cmb_table.configure(values=["Tablo Bulunamadı"])
             self.cmb_table.set("Tablo Bulunamadı")
             self.tree["columns"] = ()
@@ -1061,8 +1121,13 @@ class TableExportDialog(ctk.CTkToplevel):
                 b.configure(state="disabled")
             return
 
-        self.lbl_summary.configure(text=f"✓ {len(self.tables)} tablo çıkarıldı")
-        labels = [f"{t.get('title', f'Tablo {i+1}')} ({t['row_count']}×{t['col_count']})" for i, t in enumerate(self.tables)]
+        first_strat = self._STRATEGY_BADGES.get(self.tables[0].get("strategy", ""), "PDF")
+        self.lbl_summary.configure(text=f"✓ {len(self.tables)} tablo çıkarıldı ({first_strat})")
+        self.lbl_diag.configure(text="")
+        labels = []
+        for i, t in enumerate(self.tables):
+            badge = self._STRATEGY_BADGES.get(t.get("strategy", ""), "Tablo")
+            labels.append(f"{t.get('title', f'Tablo {i+1}')} [{badge}] ({t['row_count']}×{t['col_count']})")
         self.cmb_table.configure(values=labels)
         self._cur_idx = min(self._cur_idx, len(self.tables) - 1)
         self.cmb_table.set(labels[self._cur_idx])
