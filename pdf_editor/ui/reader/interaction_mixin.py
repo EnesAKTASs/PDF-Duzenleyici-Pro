@@ -1113,13 +1113,32 @@ class ReaderInteractionMixin:
                 p_tl = pymupdf.Point(rx0 - ox, ry0 - oy) * inv_mat
                 p_br = pymupdf.Point(rx1 - ox, ry1 - oy) * inv_mat
                 disp_r = pymupdf.Rect(min(p_tl.x, p_br.x), min(p_tl.y, p_br.y), max(p_tl.x, p_br.x), max(p_tl.y, p_br.y))
-                pg = self.doc[p_entry["page_idx"]]
+                pg_idx = p_entry["page_idx"]
+                pg = self.doc[pg_idx]
                 try:
-                    found = extract_tables_from_page(pg, page_idx=p_entry["page_idx"], clip_disp_rect=disp_r)
+                    found = extract_tables_from_page(
+                        pg, page_idx=pg_idx, clip_disp_rect=disp_r, allow_raster_fallback=False,
+                    )
+                    region_img = None if found else _render_region_for_table_ocr(pg, disp_r)
                 finally:
                     del pg
                 self.set_interaction_mode("select")
-                self.open_table_export_dialog(initial_tables=found, skip_auto_scan=True)
+                if found:
+                    self.open_table_export_dialog(initial_tables=found, skip_auto_scan=True)
+                elif region_img is not None:
+                    self.status_label.configure(text="⏳ Görsel tablo analiz ediliyor (AI Vision / OCR)...")
+                    req_doc_path = self.doc_path
+
+                    def _raster_worker(im=region_img, p_i=pg_idx, b_t=tuple(disp_r), dp=req_doc_path):
+                        try:
+                            tbls = extract_tables_from_region_image(im, page_idx=p_i, bbox=b_t)
+                        except Exception:
+                            tbls = []
+                        self._ui_dispatcher.post(self._on_raster_table_extracted, tbls, dp)
+
+                    threading.Thread(target=_raster_worker, daemon=True).start()
+                else:
+                    self.open_table_export_dialog(initial_tables=[], skip_auto_scan=True)
             except Exception as err:
                 messagebox.showerror("Tablo Çıkarma Hatası", f"Seçilen alandan tablo okunamadı:\n{err}")
             return
@@ -1268,6 +1287,19 @@ class ReaderInteractionMixin:
             messagebox.showinfo("Bilgi", "Önce tablosunu aktarmak istediğiniz PDF belgesini açın.")
             return
         self.set_interaction_mode("table_crop")
+
+    def _on_raster_table_extracted(self, tables: list[dict], req_doc_path: str | None = None):
+        if not self.winfo_exists() or self.doc is None:
+            return
+        if req_doc_path and self.doc_path and req_doc_path != self.doc_path:
+            return
+        if tables:
+            strat = tables[0].get("strategy", "")
+            via = "AI Vision" if strat == "ai_vision" else "Piksel-OCR"
+            self.status_label.configure(text=f"✓ Görsel tablo çıkarıldı ({via}: {tables[0]['row_count']}×{tables[0]['col_count']}).")
+        else:
+            self.status_label.configure(text="⚠ Seçilen görselde tablo algılanamadı.")
+        self.open_table_export_dialog(initial_tables=tables, skip_auto_scan=True)
 
     def open_table_export_dialog(self, initial_tables: list[dict] | None = None, skip_auto_scan: bool = False):
         if self.doc is None:

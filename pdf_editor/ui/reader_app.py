@@ -238,6 +238,9 @@ class SumatraPDFReaderApp(
         self._tts_highlight_spans: list[tuple[int, int, int]] = []
         self._tts_items: list[dict] = []
         self._tts_cur_idx: int = 0
+        self._tts_ui_gen: int = 0
+        self._tts_piper_dl_running: bool = False
+        self._startup_jobs: list[str] = []
         self.tools_window = None
 
         self._build_top_toolbar()
@@ -258,13 +261,13 @@ class SumatraPDFReaderApp(
 
         self.protocol("WM_DELETE_WINDOW", self._on_app_close)
         if sys.platform == "win32":
-            self.after(200, self._setup_windows_drag_drop)
-            self.after(750, prewarm_ocr_daemon)
-        self.after(2200, self._silent_check_updates_on_startup)
+            self._startup_jobs.append(self.after(200, self._setup_windows_drag_drop))
+            self._startup_jobs.append(self.after(750, prewarm_ocr_daemon))
+        self._startup_jobs.append(self.after(2200, self._silent_check_updates_on_startup))
         if initial_pdf and os.path.isfile(initial_pdf):
-            self.after(70, lambda p=initial_pdf: self.load_pdf(p))
+            self._startup_jobs.append(self.after(70, lambda p=initial_pdf: self.load_pdf(p)))
         elif restore_session:
-            self.after(90, self._restore_workspace_tabs_on_startup)
+            self._startup_jobs.append(self.after(90, self._restore_workspace_tabs_on_startup))
         if enable_single_instance:
             self._start_single_instance_server()
 

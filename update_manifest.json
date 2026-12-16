@@ -1,12 +1,23 @@
 {
-  "version": "3.2.2",
+  "version": "3.3.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-16 19:11 UTC",
-  "notes": "v3.2.2: Uzaktan güncelleme sonrası kurulu EXE içinde eksik 'wave' modülü nedeniyle oluşan geri sarma (rollback) döngüsü giderildi; EXE modül uyumluluk koruması ve temiz bağımsız yeniden başlatma eklendi",
+  "published_at": "2026-12-16 19:38 UTC",
+  "notes": "v3.3.0: Gemini Studio & Piper Çevrimdışı Nöral Kadın/Erkek seslerle akıcı TR/EN sesli okuma, açık Dil ve Ses seçimi, tek-thread WinMM aktörü ile anlık Başlat/Duraklat/Durdur ve görsel/ekran görüntüsü PDF tablolarından AI Vision + Piksel Izgara OCR ile Excel çıkarma",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "bdaef28201d18b9dce9b265f6f5d172ba3fa7f49803fba5d8b54375c6e898d79",
-  "patch_size": 402995,
+  "patch_sha256": "3516ee22a9f1e13131ff876f996981803dc0736cdb99e539a18a9b251b5abd68",
+  "patch_size": 411857,
   "release_history": [
+    {
+      "version": "3.3.0",
+      "date": "2026-12-16",
+      "title": "İnsan Doğallığında Çift Dilli Sesli Okuma & Ekran Görüntüsü Tablodan Excel",
+      "highlights": [
+        "İnsan Doğallığında Sesli Okuma (TTS) Yeniden İnşası: Varsayılan ses seçiminde robotik Windows sesi yerine varsa Gemini Studio Neural AI insan sesleri (Kadın: Aoede/Kore, Erkek: Charon/Puck/Fenrir) veya açık kaynak Piper Çevrimdışı Nöral ses paketi (TR Kadın: İlkiz, TR Erkek: Fahrettin, EN Kadın: Amy, EN Erkek: Ryan) kullanılır.",
+        "Türkçe / İngilizce Dil Seçici & Tek Tıkla Çevrimdışı Nöral Ses Kurulumu: Üst ses çubuğuna açık 'Dil' (Otomatik / Türkçe / İngilizce) seçimi, sayfa-bağlamlı dil tespiti ve '⬇ Nöral Ses İndir' butonu eklendi.",
+        "Başlat / Duraklat / Durdur Düzeltmesi: Windows WinMM MCI cihazlarının thread-affinity (Hata 263) sorunu tek kalıcı ses aktörüne taşınarak çözüldü; duraklatma, devam etme, ileri/geri atlama ve durdurma anında hatasız çalışır ve okunan cümleyi otomatik ekrana kaydırır.",
+        "Görsel / Ekran Görüntüsü Tablolardan Excel Çıkarma: Metin katmanı olmayan raster resim veya ekran görüntüsü şeklindeki PDF tabloları artık seçildiğinde multimodal AI Vision (yapılandırılmışsa) ve C-hızlı PIL Piksel Izgara + WinRT OCR ile otomatik hücrelere ayrılıp Excel/CSV'ye aktarılır."
+      ]
+    },
     {
       "version": "3.2.2",
       "date": "2026-12-16",

@@ -1,11 +1,10 @@
-"""Gelişmiş Windows WinRT / SAPI & opsiyonel Neural AI sesli okuma motoru.
+"""Doğal insan sesli okuma (Gemini Neural AI + Çevrimdışı Piper Nöral + Windows WinRT/SAPI) motoru.
 
 Özellikler:
-- Paragraf ve tire birleştirmeli akıllı cümle bölme (ondalıklar ve kısaltmalar cümleyi bölmez)
-- Türkçe / İngilizce otomatik dil algılama ve her dile uygun ses yönlendirme (WinRT + SAPI5 birleşik)
-- SSML noktalama mikro-duraklamaları, metin/sembol normalizasyonu ve sessizlik kuyruğu kırpma
-- Arka planda sonraki cümle önden sentezleme (lookahead prefetch) ile cümleler arası kesintisiz geçiş
-- İsteğe bağlı Gemini Neural TTS (API anahtarı tanımlıysa) ve çevrimdışı Windows sesine otomatik yedekleme
+- Tek iş parçacıklı WinMM ses aktörü (Windows MCI thread-affinity error 263 tamamen giderildi)
+- Varsayılan insan doğallığında sesler: Kadın / Erkek seçenekleri (Gemini AI + Piper Çevrimdışı Nöral) + Windows yedek
+- Zorunlu veya sayfa-bağlamlı Akıllı Türkçe / İngilizce dil yönlendirme
+- Paragraf/tire birleştirmeli cümle bölme, nefes duraklı SSML, sessizlik kırpma ve paralel önden sentezleme (lookahead)
 """
 
 from __future__ import annotations
@@ -17,7 +16,9 @@ import ctypes
 import hashlib
 import json
 import os
+import queue
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from html import escape as _xml_escape
 from typing import Callable
@@ -36,7 +38,7 @@ _ABBREV_WORDS = {
     "dr", "prof", "doç", "doc", "yrd", "arş", "ars", "gör", "gor", "uzm", "av", "müh", "muh",
     "vb", "vs", "vd", "bkz", "örn", "orn", "sf", "s", "c", "no", "say", "böl", "md",
     "km", "cm", "mm", "gr", "kg", "lt", "dk", "sn", "st", "yy",
-    "mr", "mrs", "ms", "jr", "sr", "st", "fig", "eq", "tab", "sec", "ch", "vol", "rev",
+    "mr", "mrs", "ms", "jr", "sr", "fig", "eq", "tab", "sec", "ch", "vol", "rev",
     "inc", "ltd", "co", "corp", "etc", "al", "approx", "ca", "dept", "univ",
 }
 
@@ -60,12 +62,58 @@ _EN_WORDS = {
     "an", "it", "its", "as", "if", "than", "then", "also", "such", "other", "more",
 }
 
-_GEMINI_TTS_VOICES = [
-    ("gemini::Kore", "✨ Doğal AI Ses — Kore (TR / EN)", "tr/en"),
-    ("gemini::Aoede", "✨ Doğal AI Ses — Aoede (TR / EN)", "tr/en"),
-    ("gemini::Puck", "✨ Doğal AI Ses — Puck (TR / EN)", "tr/en"),
-    ("gemini::Charon", "✨ Doğal AI Ses — Charon (TR / EN)", "tr/en"),
-    ("gemini::Zephyr", "✨ Doğal AI Ses — Zephyr (TR / EN)", "tr/en"),
+# Resmî Gemini Studio Doğal İnsan Sesleri (Türkçe & İngilizce çok dilli)
+_GEMINI_VOICES = [
+    {"id": "gemini::Aoede", "name": "✨ Doğal AI — Kadın (Aoede)", "lang": "tr/en", "gender": "female", "engine": "gemini"},
+    {"id": "gemini::Kore", "name": "✨ Doğal AI — Kadın 2 (Kore)", "lang": "tr/en", "gender": "female", "engine": "gemini"},
+    {"id": "gemini::Charon", "name": "✨ Doğal AI — Erkek (Charon)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
+    {"id": "gemini::Puck", "name": "✨ Doğal AI — Erkek 2 (Puck)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
+    {"id": "gemini::Fenrir", "name": "✨ Doğal AI — Erkek 3 (Fenrir)", "lang": "tr/en", "gender": "male", "engine": "gemini"},
+]
+
+# Açık kaynak (MIT) Piper Çevrimdışı Nöral Ses Paketi kataloğu
+_PIPER_BIN_URL = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip"
+_PIPER_VOICE_SPECS = [
+    {
+        "id": "piper::tr_female",
+        "key": "tr_female",
+        "name": "🎙️ Nöral Çevrimdışı — Türkçe Kadın (İlkiz)",
+        "lang": "tr",
+        "gender": "female",
+        "onnx_file": "ilkiz.onnx",
+        "onnx_url": "https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx",
+        "json_url": "https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json",
+    },
+    {
+        "id": "piper::tr_male",
+        "key": "tr_male",
+        "name": "🎙️ Nöral Çevrimdışı — Türkçe Erkek (Fahrettin)",
+        "lang": "tr",
+        "gender": "male",
+        "onnx_file": "tr_TR-fahrettin-medium.onnx",
+        "onnx_url": "https://huggingface.co/csukuangfj/vits-piper-tr_TR-fahrettin-medium/resolve/main/tr_TR-fahrettin-medium.onnx",
+        "json_url": "https://huggingface.co/csukuangfj/vits-piper-tr_TR-fahrettin-medium/resolve/main/tr_TR-fahrettin-medium.onnx.json",
+    },
+    {
+        "id": "piper::en_female",
+        "key": "en_female",
+        "name": "🎙️ Nöral Çevrimdışı — İngilizce Kadın (Amy)",
+        "lang": "en",
+        "gender": "female",
+        "onnx_file": "en_US-amy-medium.onnx",
+        "onnx_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx",
+        "json_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
+    },
+    {
+        "id": "piper::en_male",
+        "key": "en_male",
+        "name": "🎙️ Nöral Çevrimdışı — İngilizce Erkek (Ryan)",
+        "lang": "en",
+        "gender": "male",
+        "onnx_file": "en_US-ryan-medium.onnx",
+        "onnx_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+        "json_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
+    },
 ]
 
 _PS_TTS_DAEMON = r"""
@@ -113,7 +161,9 @@ while ($true) {
             if ($useWinRT) {
                 foreach ($v in [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices) {
                     $seenNames.Add($v.DisplayName.ToLower()) | Out-Null
-                    $list += @{ id = $v.Id; name = $v.DisplayName; lang = $v.Language; engine = "winrt" }
+                    $g = ""
+                    try { $g = [string]$v.Gender } catch { $g = "" }
+                    $list += @{ id = $v.Id; name = $v.DisplayName; lang = $v.Language; gender = $g.ToLower(); engine = "winrt" }
                 }
             }
             if ($null -ne $sapi) {
@@ -122,7 +172,7 @@ while ($true) {
                     $vi = $iv.VoiceInfo
                     $shortN = ($vi.Name -replace '\s+Desktop$', '').ToLower()
                     if (-not $useWinRT -or (-not $seenNames.Contains($vi.Name.ToLower()) -and -not $seenNames.Contains($shortN))) {
-                        $list += @{ id = ("sapi::" + $vi.Name); name = $vi.Name; lang = $vi.Culture.Name; engine = "sapi" }
+                        $list += @{ id = ("sapi::" + $vi.Name); name = $vi.Name; lang = $vi.Culture.Name; gender = ([string]$vi.Gender).ToLower(); engine = "sapi" }
                     }
                 }
             }
@@ -204,6 +254,105 @@ while ($true) {
 """
 
 
+def get_piper_root() -> str:
+    local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(local_app, "PDFDuzenleyiciPro", "piper_tts")
+
+
+def get_piper_exe_path() -> str:
+    return os.path.join(get_piper_root(), "piper", "piper.exe")
+
+
+def get_installed_piper_voices() -> list[dict]:
+    exe_p = get_piper_exe_path()
+    if not os.path.isfile(exe_p):
+        return []
+    models_dir = os.path.join(get_piper_root(), "models")
+    found: list[dict] = []
+    for sp in _PIPER_VOICE_SPECS:
+        onnx_p = os.path.join(models_dir, sp["onnx_file"])
+        json_p = onnx_p + ".json"
+        if os.path.isfile(onnx_p) and os.path.getsize(onnx_p) > 500_000 and os.path.isfile(json_p):
+            found.append({
+                "id": sp["id"],
+                "name": sp["name"],
+                "lang": sp["lang"],
+                "gender": sp["gender"],
+                "engine": "piper",
+                "model_path": onnx_p,
+            })
+    return found
+
+
+def is_piper_pack_ready() -> bool:
+    return os.path.isfile(get_piper_exe_path()) and len(get_installed_piper_voices()) >= 2
+
+
+def download_and_install_piper_pack(
+    progress_cb: Callable[[float, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[dict]:
+    """Açık kaynak (MIT) Piper çevrimdışı nöral ses motorunu ve TR+EN Kadın/Erkek modellerini kurar."""
+    root = get_piper_root()
+    piper_dir = os.path.join(root, "piper")
+    models_dir = os.path.join(root, "models")
+    os.makedirs(piper_dir, exist_ok=True)
+    os.makedirs(models_dir, exist_ok=True)
+
+    def _download_file(url: str, dest: str, label: str, p_base: float, p_span: float):
+        if os.path.isfile(dest) and os.path.getsize(dest) > 1000:
+            return
+        tmp_d = dest + ".part"
+        req = urllib.request.Request(url, headers={"User-Agent": "PDFDuzenleyiciPro-TTS/3.3"})
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            got = 0
+            with open(tmp_d, "wb") as out_f:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RuntimeError("İndirme kullanıcı tarafından iptal edildi.")
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    got += len(chunk)
+                    if progress_cb is not None and total > 0:
+                        frac = min(1.0, got / total)
+                        mb_g = got / (1024 * 1024)
+                        mb_t = total / (1024 * 1024)
+                        progress_cb(p_base + frac * p_span, f"{label} ({mb_g:.1f}/{mb_t:.1f} MB)")
+        os.replace(tmp_d, dest)
+
+    # 1) Piper çalıştırılabilir motoru
+    if not os.path.isfile(get_piper_exe_path()):
+        zip_p = os.path.join(root, "piper_windows_amd64.zip")
+        _download_file(_PIPER_BIN_URL, zip_p, "Nöral ses motoru indiriliyor", 0.02, 0.14)
+        if progress_cb is not None:
+            progress_cb(0.17, "Ses motoru çıkartılıyor...")
+        with zipfile.ZipFile(zip_p, "r") as zf:
+            zf.extractall(root)
+        try:
+            os.remove(zip_p)
+        except Exception:
+            pass
+
+    # 2) Türkçe Kadın/Erkek + İngilizce Kadın/Erkek modelleri
+    n_sp = len(_PIPER_VOICE_SPECS)
+    for i, sp in enumerate(_PIPER_VOICE_SPECS):
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("İndirme iptal edildi.")
+        base_f = 0.20 + (i / n_sp) * 0.78
+        span_f = 0.78 / n_sp
+        onnx_dst = os.path.join(models_dir, sp["onnx_file"])
+        json_dst = onnx_dst + ".json"
+        _download_file(sp["json_url"], json_dst, f"{sp['name']} ayarları", base_f, span_f * 0.08)
+        _download_file(sp["onnx_url"], onnx_dst, sp["name"], base_f + span_f * 0.08, span_f * 0.90)
+
+    if progress_cb is not None:
+        progress_cb(1.0, "✓ Çevrimdışı TR + EN Kadın/Erkek nöral ses paketi hazır!")
+    return get_installed_piper_voices()
+
+
 def _read_gemini_api_key() -> str:
     env_k = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if env_k:
@@ -217,28 +366,38 @@ def _read_gemini_api_key() -> str:
         return ""
 
 
-def detect_sentence_lang(text: str) -> str:
-    """Metnin Türkçe ('tr') mi yoksa İngilizce ('en') mi olduğunu hızlı ve güvenilir biçimde belirler."""
+def detect_sentence_lang(text: str, *, page_lang_hint: str = "") -> str:
+    """Metnin Türkçe ('tr') mi yoksa İngilizce ('en') mi olduğunu bağlam destekli algılar."""
     s = (text or "").strip()
     if not s:
-        return "tr"
+        return page_lang_hint if page_lang_hint in ("tr", "en") else "tr"
     tr_special = sum(1 for ch in s if ch in "çğıöşüÇĞİÖŞÜ")
     words = re.findall(r"[a-zA-ZçğıöşüÇĞİÖŞÜ]+", s.lower())
     if not words:
-        return "tr"
+        return page_lang_hint if page_lang_hint in ("tr", "en") else "tr"
+
     tr_hits = sum(1 for w in words if w in _TR_WORDS) + tr_special * 2
     en_hits = sum(1 for w in words if w in _EN_WORDS)
+    if re.search(r"(?:lar|ler|yor|makt|sini|nız|niz|miz|muş|miş|dı|di|tı|ti)\b", " ".join(words)):
+        tr_hits += 2
+
     if tr_special > 0 and tr_hits >= en_hits:
         return "tr"
+    # Sayfa geneli dili belliyse tekil yabancı terimler dili zıplatmasın
+    if page_lang_hint == "tr":
+        if en_hits >= 2 and en_hits >= tr_hits + 2 and tr_special == 0:
+            return "en"
+        return "tr"
+    if page_lang_hint == "en":
+        if tr_hits >= 2 and tr_hits >= en_hits + 2:
+            return "tr"
+        return "en"
+
     if en_hits > tr_hits and en_hits >= 1:
         return "en"
     if tr_hits > en_hits:
         return "tr"
-    # Türkçe harf veya EN işlev kelimesi yoksa çoğunlukla kısa İngilizce terim veya ASCII Türkçe olabilir;
-    # Türkçe özel ek kalıpları varsa 'tr' seç.
-    if re.search(r"(?:lar|ler|yor|makt|sini|nız|niz|miz|muş|miş|dı|di|tı|ti)\b", " ".join(words)):
-        return "tr"
-    return "en" if (tr_special == 0 and any(len(w) >= 3 for w in words) and en_hits > 0) else "tr"
+    return "tr"
 
 
 def normalize_speech_text(text: str, lang: str = "tr") -> str:
@@ -259,17 +418,14 @@ def normalize_speech_text(text: str, lang: str = "tr") -> str:
         s = re.sub(r"(\d+(?:[.,]\d+)?)\s*%", r"\1 percent", s)
         s = s.replace("±", " plus or minus ").replace("≈", " approximately ")
         s = s.replace("&", " and ").replace("→", ", ").replace("⇒", ", ")
-    # [12] gibi köşeli atıf numaralarını okunuşu bozmaması için sadeleştir
     s = re.sub(r"\s*\[(?:\d{1,3}(?:\s*[-,–]\s*\d{1,3})*)\]", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def build_speech_ssml(norm_text: str, lang: str = "tr", *, voice_name: str = "") -> str:
     """Doğal tonlama ve nefes durakları içeren geçerli W3C SSML 1.0 belgesi üretir."""
     xml_lang = "tr-TR" if lang == "tr" else "en-US"
     safe = _xml_escape(norm_text, {'"': "&quot;", "'": "&apos;"})
-    # Noktalama işaretlerinde robotik kesinti yerine doğal mikro-duraklar ekle
     safe = re.sub(r",\s+", ", <break time='115ms'/>", safe)
     safe = re.sub(r";\s+", "; <break time='175ms'/>", safe)
     safe = re.sub(r":\s+", ": <break time='175ms'/>", safe)
@@ -329,7 +485,7 @@ def _write_pcm_wav(pcm_bytes: bytes, out_path: str, sample_rate: int = 24000, ch
 
 
 def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25, tail_ms: int = 85) -> None:
-    """Windows ses sentezleyicisinin WAV başı ve sonuna eklediği gereksiz ~400ms sessizliği kırpar."""
+    """Ses sentezleyicisinin WAV başı ve sonuna eklediği gereksiz sessizliği kırpar."""
     try:
         with open(wav_path, "rb") as wf:
             parsed = _parse_pcm_wav(wf.read())
@@ -360,9 +516,7 @@ def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25,
         pad_tail = int(rate * (tail_ms / 1000.0))
         s_frame = max(0, first_idx - pad_head)
         e_frame = min(nframes, last_idx + 1 + pad_tail)
-        if e_frame - s_frame >= nframes - int(rate * 0.04):
-            return
-        if e_frame <= s_frame:
+        if e_frame - s_frame >= nframes - int(rate * 0.04) or e_frame <= s_frame:
             return
         sliced = samples[s_frame * nch : e_frame * nch]
         if sys.byteorder == "big":
@@ -379,60 +533,110 @@ def _trim_wav_silence(wav_path: str, *, threshold: int = 135, lead_ms: int = 25,
 
 
 class _WinMMPlayer:
-    """Win32 winmm.dll mciSendStringW ile oynat/duraklat/sürdür/durdur WAV/MP3 denetleyicisi."""
+    """
+    Tüm WinMM mciSendStringW çağrılarını TEK kalıcı aktör iş parçacığı üzerinden çalıştıran oynatıcı.
+    Windows MCI cihaz takma adları thread-affine olduğundan pause/resume/stop/close mutlaka aynı thread'den çağrılmalıdır.
+    """
 
     def __init__(self, alias: str = "pdfpro_tts_ch"):
         self.alias = alias
-        self._winmm = ctypes.windll.winmm if sys.platform == "win32" else None
-        self._lock = threading.Lock()
+        self._cmd_q: queue.SimpleQueue = queue.SimpleQueue()
         self._opened = False
+        self._paused = False
+        self._actor = threading.Thread(target=self._actor_loop, name="pdfpro-winmm-actor", daemon=True)
+        self._actor.start()
 
-    def _mci(self, cmd: str) -> tuple[int, str]:
-        if self._winmm is None:
-            return 0, ""
-        buf = ctypes.create_unicode_buffer(256)
-        err = self._winmm.mciSendStringW(cmd, buf, 255, 0)
-        return int(err), buf.value
+    def _actor_loop(self):
+        winmm = ctypes.windll.winmm if sys.platform == "win32" else None
+
+        def mci(cmd: str) -> tuple[int, str]:
+            if winmm is None:
+                return 0, ""
+            buf = ctypes.create_unicode_buffer(256)
+            err = winmm.mciSendStringW(cmd, buf, 255, 0)
+            return int(err), buf.value
+
+        def close_dev():
+            if self._opened:
+                mci(f"stop {self.alias}")
+                mci(f"close {self.alias}")
+                self._opened = False
+                self._paused = False
+
+        while True:
+            item = self._cmd_q.get()
+            if item is None:
+                close_dev()
+                return
+            op, arg, ev, res_box = item
+            try:
+                if op == "open_play":
+                    close_dev()
+                    mtype = "mpegvideo" if str(arg).lower().endswith(".mp3") else "waveaudio"
+                    err, _ = mci(f'open "{arg}" type {mtype} alias {self.alias}')
+                    if err != 0:
+                        res_box["val"] = False
+                    else:
+                        self._opened = True
+                        self._paused = False
+                        err2, _ = mci(f"play {self.alias}")
+                        res_box["val"] = (err2 == 0)
+                elif op == "pause":
+                    if self._opened and not self._paused:
+                        err, _ = mci(f"pause {self.alias}")
+                        self._paused = (err == 0) or self._paused
+                    res_box["val"] = True
+                elif op == "resume":
+                    if self._opened and self._paused:
+                        err, _ = mci(f"resume {self.alias}")
+                        if err != 0:
+                            mci(f"play {self.alias}")
+                        self._paused = False
+                    res_box["val"] = True
+                elif op == "mode":
+                    if not self._opened:
+                        res_box["val"] = "stopped"
+                    elif self._paused:
+                        res_box["val"] = "paused"
+                    else:
+                        err, val = mci(f"status {self.alias} mode")
+                        res_box["val"] = (val or "stopped").strip().lower() if err == 0 else "stopped"
+                elif op == "stop":
+                    close_dev()
+                    res_box["val"] = True
+            except Exception:
+                res_box["val"] = False if op == "open_play" else ("stopped" if op == "mode" else True)
+            finally:
+                if ev is not None:
+                    ev.set()
+
+    def _call(self, op: str, arg=None, *, wait: bool = True, timeout: float = 4.0):
+        ev = threading.Event() if wait else None
+        res_box: dict = {}
+        self._cmd_q.put((op, arg, ev, res_box))
+        if ev is not None:
+            ev.wait(timeout=timeout)
+            return res_box.get("val")
+        return None
 
     def open_and_play(self, media_path: str) -> bool:
-        with self._lock:
-            self._close_unlocked()
-            mtype = "mpegvideo" if media_path.lower().endswith(".mp3") else "waveaudio"
-            err, _ = self._mci(f'open "{media_path}" type {mtype} alias {self.alias}')
-            if err != 0:
-                return False
-            self._opened = True
-            err2, _ = self._mci(f"play {self.alias}")
-            return err2 == 0
+        return bool(self._call("open_play", media_path))
 
     def pause(self):
-        with self._lock:
-            if self._opened:
-                self._mci(f"pause {self.alias}")
+        self._call("pause")
 
     def resume(self):
-        with self._lock:
-            if self._opened:
-                self._mci(f"resume {self.alias}")
+        self._call("resume")
 
     def mode(self) -> str:
-        with self._lock:
-            if not self._opened:
-                return "stopped"
-            err, val = self._mci(f"status {self.alias} mode")
-            if err != 0:
-                return "stopped"
-            return (val or "").strip().lower()
+        val = self._call("mode")
+        return str(val or "stopped")
 
     def stop_and_close(self):
-        with self._lock:
-            self._close_unlocked()
+        self._call("stop")
 
-    def _close_unlocked(self):
-        if self._opened:
-            self._mci(f"stop {self.alias}")
-            self._mci(f"close {self.alias}")
-            self._opened = False
+    def shutdown(self):
+        self._call("stop")
 
 
 def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
@@ -441,17 +645,12 @@ def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
         return True
     if dot_idx + 1 < len(text) and text[dot_idx + 1] == ".":
         return True
-    # '1. Giriş' gibi madde başı sıra numarası noktası cümle sonu değildir
     j = dot_idx - 1
     while j >= 0 and text[j].isalpha():
         j -= 1
     word = text[j + 1 : dot_idx].lower()
-    if word in _ABBREV_WORDS:
+    if word in _ABBREV_WORDS or (len(word) == 1 and word.isalpha()):
         return True
-    if len(word) == 1 and word.isalpha():
-        # Örn: "e.g." veya "J. K. Rowling"
-        return True
-    # Sadece rakamlardan oluşan kısa madde numarası: örn. "1. Bölüm"
     k = dot_idx - 1
     digits = []
     while k >= 0 and text[k].isdigit():
@@ -462,54 +661,6 @@ def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
         if after and len(digits) <= 3:
             return True
     return False
-
-
-def _iter_unwrapped_sentence_spans(full_txt: str, max_chunk_chars: int = 260):
-    """Ondalık, kısaltma ve çok kısa parçaları koruyarak cümle aralıkları (lo, hi) üretir."""
-    n = len(full_txt)
-    if n == 0:
-        return
-    start = 0
-    i = 0
-    while i < n:
-        ch = full_txt[i]
-        is_break = False
-        if ch == "\n":
-            is_break = True
-            end = i
-            while i < n and full_txt[i] == "\n":
-                i += 1
-        elif ch in "!?…":
-            while i + 1 < n and full_txt[i + 1] in "!?…\"”’)]":
-                i += 1
-            end = i + 1
-            i += 1
-            is_break = True
-        elif ch == ".":
-            if not _is_abbreviation_period(full_txt, i):
-                # Noktadan sonra kapanış tırnağı varsa dahil et
-                j = i + 1
-                while j < n and full_txt[j] in "\"”’)]":
-                    j += 1
-                # Sonraki anlamlı karakter boşluk/satır sonu/metin sonu olmalı (örn. a.b.com değil)
-                if j >= n or full_txt[j].isspace():
-                    end = j
-                    i = j
-                    is_break = True
-                else:
-                    i += 1
-            else:
-                i += 1
-        else:
-            i += 1
-
-        if is_break:
-            seg_lo, seg_hi = start, end
-            yield from _split_long_clause(full_txt, seg_lo, seg_hi, max_chunk_chars)
-            start = i
-
-    if start < n:
-        yield from _split_long_clause(full_txt, start, n, max_chunk_chars)
 
 
 def _split_long_clause(full_txt: str, lo: int, hi: int, max_chars: int):
@@ -524,7 +675,6 @@ def _split_long_clause(full_txt: str, lo: int, hi: int, max_chars: int):
         return
     cur = lo
     while (hi - cur) > max_chars:
-        # Virgül / noktalı virgül / iki noktadan bölerek uzun cümleyi nefesli parçalara ayır
         win_start = cur + max(60, int(max_chars * 0.5))
         win_end = min(hi, cur + max_chars)
         cut = -1
@@ -555,17 +705,60 @@ def _split_long_clause(full_txt: str, lo: int, hi: int, max_chars: int):
         yield (cur, hi)
 
 
+def _iter_unwrapped_sentence_spans(full_txt: str, max_chunk_chars: int = 280):
+    n = len(full_txt)
+    if n == 0:
+        return
+    start = 0
+    i = 0
+    while i < n:
+        ch = full_txt[i]
+        is_break = False
+        if ch == "\n":
+            is_break = True
+            end = i
+            while i < n and full_txt[i] == "\n":
+                i += 1
+        elif ch in "!?…":
+            while i + 1 < n and full_txt[i + 1] in "!?…\"”’)]":
+                i += 1
+            end = i + 1
+            i += 1
+            is_break = True
+        elif ch == ".":
+            if not _is_abbreviation_period(full_txt, i):
+                j = i + 1
+                while j < n and full_txt[j] in "\"”’)]":
+                    j += 1
+                if j >= n or full_txt[j].isspace():
+                    end = j
+                    i = j
+                    is_break = True
+                else:
+                    i += 1
+            else:
+                i += 1
+        else:
+            i += 1
+
+        if is_break:
+            yield from _split_long_clause(full_txt, start, end, max_chunk_chars)
+            start = i
+
+    if start < n:
+        yield from _split_long_clause(full_txt, start, n, max_chunk_chars)
+
+
 def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
     """
-    Sayfadaki karakter listesinden (`chars`) PDF satır sarma boşluklarını (line-wrap) birleştirerek
+    Sayfadaki karakter listesinden (`chars`) PDF satır sarma boşluklarını (line-wrap) ve tireleri birleştirerek
     akıcı cümle sınırları çıkarır; kapsayıcı `(lo, hi)` indeksleriyle döndürür.
     """
     if not chars or start_lo >= len(chars):
         return []
 
-    # 1) Görsel PDF satırlarını geometrileriyle çıkar (paragraf akışını birleştirmek için)
     lines: list[dict] = []
-    cur_line_chars: list[tuple[int, str, float, float, float, float]] = []
+    cur_line_chars: list[tuple] = []
     cur_lkey = None
 
     def _flush_line():
@@ -619,14 +812,12 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
     if not lines:
         return []
 
-    # 2) Satır kırılımlarını akıllıca birleştir (yalnız gerçek paragraf/başlık/madde başlarında \n bırak)
     str_parts: list[str] = []
     str_to_char: list[int] = []
 
     for idx_l, ln in enumerate(lines):
         parts = list(ln["parts"])
         cidx = list(ln["cidx"])
-        # Sondaki boşlukları kırp
         while parts and parts[-1] == " ":
             parts.pop()
             cidx.pop()
@@ -644,7 +835,6 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
             large_gap = dy > ref_h * 1.75 or dy < -ref_h * 0.5
             looks_heading = (len(prev_t.split()) <= 5 and dy > ref_h * 1.28 and not prev_t.endswith(","))
 
-            # Tireli satır sonu birleştirme: "bilgi-\nsayar" -> "bilgisayar"
             if (
                 len(prev_t) >= 2
                 and prev_t[-1] == "-"
@@ -653,7 +843,6 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
                 and cur_t[0].islower()
                 and not large_gap
             ):
-                # Son eklenen '-' karakterini sil
                 while str_parts and str_parts[-1] in (" ", "-"):
                     removed = str_parts.pop()
                     str_to_char.pop()
@@ -663,7 +852,6 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
                 str_parts.append("\n")
                 str_to_char.append(cidx[0])
             else:
-                # Akıcı paragraf devamı -> tek boşlukla birleştir
                 str_parts.append(" ")
                 str_to_char.append(cidx[0])
 
@@ -674,20 +862,26 @@ def split_page_sentences(chars: list, start_lo: int = 0) -> list[dict]:
     if not full_txt:
         return []
 
+    page_hint = detect_sentence_lang(full_txt)
     out: list[dict] = []
-    for s_lo, s_hi in _iter_unwrapped_sentence_spans(full_txt, max_chunk_chars=260):
+    for s_lo, s_hi in _iter_unwrapped_sentence_spans(full_txt, max_chunk_chars=280):
         clean = re.sub(r"\s+", " ", full_txt[s_lo:s_hi]).strip()
         if len(clean) < 2 and not any(c.isalnum() for c in clean):
             continue
         c_lo = str_to_char[s_lo]
         c_hi = str_to_char[s_hi - 1]
         if c_hi >= c_lo:
-            out.append({"lo": c_lo, "hi": c_hi, "text": clean})
+            out.append({
+                "lo": c_lo,
+                "hi": c_hi,
+                "text": clean,
+                "page_lang": page_hint,
+            })
     return out
 
 
 class WindowsTTSEngine:
-    """Kalıcı Windows WinRT/SAPI + opsiyonel Gemini Neural AI sentezleyicisi ve önden sentezlemeli oynatıcı."""
+    """Gemini Neural AI + Çevrimdışı Piper Nöral + Windows WinRT/SAPI çok katmanlı sesli okuma yöneticisi."""
 
     AUTO_VOICE_ID = "__auto__"
 
@@ -700,6 +894,7 @@ class WindowsTTSEngine:
         self._paused = False
         self._stopped = True
         self._rate = 1.0
+        self._forced_lang = "auto"  # 'auto', 'tr', 'en'
         self._voice_id = self.AUTO_VOICE_ID
         self._voices_cache: list[dict] | None = None
         self._play_thread: threading.Thread | None = None
@@ -714,7 +909,7 @@ class WindowsTTSEngine:
             if self._proc is not None and self._proc.poll() is None:
                 return
             if sys.platform != "win32":
-                raise RuntimeError("Windows yerleşik sesli okuma yalnızca Windows üzerinde kullanılabilir.")
+                raise RuntimeError("Windows sesli okuma yalnızca Windows üzerinde kullanılabilir.")
             no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             encoded_cmd = base64.b64encode(_PS_TTS_DAEMON.encode("utf-16-le")).decode("ascii")
             self._proc = subprocess.Popen(
@@ -734,7 +929,7 @@ class WindowsTTSEngine:
             self._ensure_daemon()
             proc = self._proc
             if proc is None or proc.stdin is None or proc.stdout is None:
-                raise RuntimeError("Ses sentezleyici başlatılamadı.")
+                raise RuntimeError("Windows ses sentezleyici başlatılamadı.")
             proc.stdin.write(json.dumps(payload, ensure_ascii=True) + "\n")
             proc.stdin.flush()
             resp_line = proc.stdout.readline()
@@ -751,6 +946,13 @@ class WindowsTTSEngine:
         try:
             res = self._rpc({"cmd": "voices"})
             voices = list(res.get("voices") or [])
+            for v in voices:
+                lg = str(v.get("lang", "")).lower()
+                g = str(v.get("gender", "")).lower()
+                g_tr = "Kadın" if g == "female" else ("Erkek" if g == "male" else "")
+                lg_tr = "Türkçe" if lg.startswith("tr") else ("İngilizce" if lg.startswith("en") else v.get("lang", ""))
+                tag = f"{lg_tr} {g_tr}".strip()
+                v["label"] = f"💻 {v['name']} ({tag})" if tag else f"💻 {v['name']}"
             voices.sort(
                 key=lambda v: (
                     0 if str(v.get("lang", "")).lower().startswith("tr") else (1 if str(v.get("lang", "")).lower().startswith("en") else 2),
@@ -764,16 +966,43 @@ class WindowsTTSEngine:
             return []
 
     def list_voices(self) -> list[dict]:
-        """Kullanılabilir yerel Windows (TR + EN) ve API anahtarı varsa Doğal AI seslerini listeler."""
-        local_voices = self._list_local_windows_voices()
-        out: list[dict] = [
-            {"id": self.AUTO_VOICE_ID, "name": "Otomatik (TR / EN Akıllı)", "lang": "tr/en", "engine": "auto"}
-        ]
-        if _read_gemini_api_key():
-            for vid, lbl, lg in _GEMINI_TTS_VOICES:
-                out.append({"id": vid, "name": lbl, "lang": lg, "engine": "gemini"})
-        for v in local_voices:
-            out.append(v)
+        """Kullanılabilir en doğal (Gemini AI + Piper Çevrimdışı Nöral + Windows) Kadın/Erkek seslerini listeler."""
+        has_gem = bool(_read_gemini_api_key())
+        piper_vs = get_installed_piper_voices()
+        win_vs = self._list_local_windows_voices()
+
+        out: list[dict] = []
+        if has_gem or piper_vs:
+            out.append({
+                "id": self.AUTO_VOICE_ID,
+                "name": "🌟 Otomatik (En Doğal İnsan Sesi)",
+                "lang": "tr/en",
+                "engine": "auto",
+            })
+        else:
+            out.append({
+                "id": self.AUTO_VOICE_ID,
+                "name": "Otomatik (TR / EN Akıllı)",
+                "lang": "tr/en",
+                "engine": "auto",
+            })
+
+        if has_gem:
+            out.extend(_GEMINI_VOICES)
+
+        for pv in piper_vs:
+            out.append(pv)
+
+        out.append({
+            "id": "win::auto",
+            "name": "💻 Windows Yerleşik (TR Erkek / EN Kadın)",
+            "lang": "tr/en",
+            "engine": "win_auto",
+        })
+        for wv in win_vs:
+            item = dict(wv)
+            item["name"] = wv.get("label", wv["name"])
+            out.append(item)
         return out
 
     def _pick_best_local_voice_for_lang(self, lang: str) -> dict | None:
@@ -786,19 +1015,40 @@ class WindowsTTSEngine:
             return cand[0]
         return voices[0]
 
-    def _synthesize_gemini_tts_wav(self, text: str, wav_path: str, voice_name: str, lang: str, api_key: str) -> bool:
-        """Resmî Gemini TTS REST API üzerinden 24kHz PCM doğal insan sesi üretir (isteğe bağlı)."""
-        style_cue = (
-            "Doğal, akıcı ve vurgulu bir diksiyonla, sadece verilen metni Türkçe oku:"
-            if lang == "tr"
-            else "Read the following text naturally, smoothly, and expressively with no extra commentary:"
+    def _synthesize_piper_wav(self, text: str, wav_path: str, model_path: str, rate: float) -> bool:
+        exe_p = get_piper_exe_path()
+        if not os.path.isfile(exe_p) or not os.path.isfile(model_path):
+            return False
+        length_scale = max(0.45, min(2.0, 1.0 / max(0.5, float(rate))))
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        res = subprocess.run(
+            [exe_p, "--model", model_path, "--output_file", wav_path, "--length_scale", f"{length_scale:.2f}"],
+            input=text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=25,
+            creationflags=no_win,
         )
+        if res.returncode == 0 and os.path.isfile(wav_path) and os.path.getsize(wav_path) > 500:
+            _trim_wav_silence(wav_path, lead_ms=20, tail_ms=70)
+            return True
+        return False
+
+    def _synthesize_gemini_tts_wav(self, text: str, wav_path: str, voice_name: str, lang: str, api_key: str, rate: float = 1.0) -> bool:
+        if lang == "tr":
+            speed_note = "sakin ve tane tane" if rate < 0.92 else ("biraz hızlı ve enerjik" if rate > 1.15 else "doğal, akıcı ve sıcak")
+            style_cue = f"Bu Türkçe metni {speed_note} gerçek bir insan spiker tonlamasıyla oku:"
+        else:
+            speed_note = "calmly and slowly" if rate < 0.92 else ("briskly and clearly" if rate > 1.15 else "naturally, warmly, and fluidly")
+            style_cue = f"Read this English text {speed_note} like a natural human narrator:"
+
         body = {
             "contents": [{"parts": [{"text": f"{style_cue} {text}"}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name or "Kore"}}
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name or "Aoede"}}
                 },
             },
         }
@@ -806,17 +1056,13 @@ class WindowsTTSEngine:
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=18) as resp:
+        with urllib.request.urlopen(req, timeout=22) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         for cand in raw.get("candidates") or ():
-            parts = (cand.get("content") or {}).get("parts") or ()
-            for p in parts:
+            for p in (cand.get("content") or {}).get("parts") or ():
                 inl = p.get("inlineData") or {}
                 b64 = inl.get("data")
                 if b64:
@@ -829,30 +1075,55 @@ class WindowsTTSEngine:
                     return True
         return False
 
-    def synthesize_to_wav(self, text: str, wav_path: str, *, voice_id: str = "", rate: float = 1.0) -> str:
+    def synthesize_to_wav(
+        self,
+        text: str,
+        wav_path: str,
+        *,
+        voice_id: str = "",
+        rate: float = 1.0,
+        forced_lang: str = "",
+        page_lang_hint: str = "",
+    ) -> str:
         raw_txt = (text or "").strip()
         if not raw_txt:
             raise ValueError("Okunacak metin boş.")
-        lang = detect_sentence_lang(raw_txt)
+        fl = (forced_lang or self._forced_lang or "auto").lower()
+        lang = fl if fl in ("tr", "en") else detect_sentence_lang(raw_txt, page_lang_hint=page_lang_hint)
         norm_txt = normalize_speech_text(raw_txt, lang=lang) or raw_txt
         chosen = voice_id or self._voice_id or self.AUTO_VOICE_ID
 
-        # İsteğe bağlı Gemini Doğal AI Sesi seçildiyse önce dene, hata olursa Windows sesine kesintisiz dön
-        if chosen.startswith("gemini::"):
-            api_k = _read_gemini_api_key()
+        # 1) Açıkça Piper seçildiyse veya Otomatik modda yerel Piper kuruluysa
+        piper_map = {pv["id"]: pv for pv in get_installed_piper_voices()}
+        if chosen.startswith("piper::"):
+            pv = piper_map.get(chosen)
+            if pv and self._synthesize_piper_wav(norm_txt, wav_path, pv["model_path"], rate):
+                return wav_path
+            chosen = self.AUTO_VOICE_ID
+
+        if chosen == self.AUTO_VOICE_ID and piper_map:
+            pref_id = "piper::tr_female" if lang == "tr" else "piper::en_female"
+            alt_id = "piper::tr_male" if lang == "tr" else "piper::en_male"
+            pv = piper_map.get(pref_id) or piper_map.get(alt_id)
+            if pv and self._synthesize_piper_wav(norm_txt, wav_path, pv["model_path"], rate):
+                return wav_path
+
+        # 2) Açıkça Gemini seçildiyse veya Otomatik modda Gemini anahtarı varsa (insan doğallığı önceliği!)
+        api_k = _read_gemini_api_key()
+        if chosen.startswith("gemini::") or (chosen == self.AUTO_VOICE_ID and api_k):
+            g_voice = chosen.split("::", 1)[1].strip() if chosen.startswith("gemini::") else "Aoede"
             if api_k:
-                g_voice = chosen.split("::", 1)[1].strip() or "Kore"
                 try:
-                    if self._synthesize_gemini_tts_wav(norm_txt, wav_path, g_voice, lang, api_k):
+                    if self._synthesize_gemini_tts_wav(norm_txt, wav_path, g_voice, lang, api_k, rate=float(rate)):
                         return wav_path
                 except Exception:
-                    chosen = self.AUTO_VOICE_ID
-            else:
-                chosen = self.AUTO_VOICE_ID
+                    pass
+            chosen = "win::auto"
 
-        eff_voice_id = chosen
+        # 3) Windows WinRT / SAPI5 yerel yedek
+        eff_voice_id = "" if chosen in ("", self.AUTO_VOICE_ID, "win::auto") else chosen
         eff_voice_obj: dict | None = None
-        if eff_voice_id in ("", self.AUTO_VOICE_ID):
+        if not eff_voice_id:
             eff_voice_obj = self._pick_best_local_voice_for_lang(lang)
             eff_voice_id = eff_voice_obj["id"] if eff_voice_obj else ""
         else:
@@ -886,17 +1157,30 @@ class WindowsTTSEngine:
     def is_paused(self) -> bool:
         return self._paused and not self._stopped
 
+    def _cleanup_old_temp_wavs(self, keep_prefix: str):
+        try:
+            for fn in os.listdir(self._tmp_dir):
+                if fn.startswith("utt_") and not fn.startswith(keep_prefix):
+                    try:
+                        os.remove(os.path.join(self._tmp_dir, fn))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def speak_queue(
         self,
         items: list[dict],
         *,
         voice_id: str = "",
         rate: float = 1.0,
-        on_item: Callable[[int, dict], None] | None = None,
-        on_done: Callable[[], None] | None = None,
-        on_error: Callable[[str], None] | None = None,
+        forced_lang: str = "auto",
+        on_item: Callable[[int, int, dict], None] | None = None,
+        on_done: Callable[[int], None] | None = None,
+        on_error: Callable[[int, str], None] | None = None,
+        session_gen_cb: Callable[[int], None] | None = None,
     ):
-        """Cümle kuyruğunu önden sentezleme (lookahead prefetch) ile kesintisiz biçimde sırayla okur."""
+        """Cümle kuyruğunu paralel önden sentezleme (2 slot lookahead) ve aktör tabanlı WinMM ile oynatır."""
         self.stop()
         with self._ctrl_lock:
             self._session_gen += 1
@@ -907,32 +1191,46 @@ class WindowsTTSEngine:
             self._paused = False
             self._voice_id = voice_id or self.AUTO_VOICE_ID
             self._rate = max(0.5, min(2.0, float(rate)))
+            self._forced_lang = forced_lang if forced_lang in ("auto", "tr", "en") else "auto"
             self._next_idx_req = None
             self._jump_event.clear()
 
-        def _synth_cached_slot(slot_idx: int, cur_voice: str, cur_rate: float) -> str:
+        if session_gen_cb is not None:
+            session_gen_cb(gen)
+
+        self._cleanup_old_temp_wavs(f"utt_{gen}_")
+
+        def _synth_slot(slot_idx: int, v_id: str, r_val: float, l_val: str) -> str:
+            os.makedirs(self._tmp_dir, exist_ok=True)
             item = self._items[slot_idx]
-            h = hashlib.md5(f"{cur_voice}|{cur_rate:.2f}|{item['text']}".encode("utf-8")).hexdigest()[:10]
+            h = hashlib.md5(f"{v_id}|{r_val:.2f}|{l_val}|{item['text']}".encode("utf-8")).hexdigest()[:10]
             wav_p = os.path.join(self._tmp_dir, f"utt_{gen}_{slot_idx}_{h}.wav")
             if os.path.isfile(wav_p) and os.path.getsize(wav_p) > 64:
                 return wav_p
-            return self.synthesize_to_wav(item["text"], wav_p, voice_id=cur_voice, rate=cur_rate)
+            return self.synthesize_to_wav(
+                item["text"],
+                wav_p,
+                voice_id=v_id,
+                rate=r_val,
+                forced_lang=l_val,
+                page_lang_hint=str(item.get("page_lang") or ""),
+            )
 
         def _worker():
             idx = 0
-            prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdfpro-tts-pre")
-            futures: dict[int, Future] = {}
+            prefetch_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdfpro-tts-pre")
+            futures: dict[tuple[int, str, float, str], Future] = {}
 
-            def _schedule_prefetch(target_idx: int):
+            def _ensure_prefetched(target_idx: int):
+                v_cur, r_cur, l_cur = self._voice_id, self._rate, self._forced_lang
+                key = (target_idx, v_cur, r_cur, l_cur)
                 if (
                     0 <= target_idx < len(self._items)
-                    and target_idx not in futures
+                    and key not in futures
                     and not self._stopped
                     and self._session_gen == gen
                 ):
-                    futures[target_idx] = prefetch_pool.submit(
-                        _synth_cached_slot, target_idx, self._voice_id, self._rate
-                    )
+                    futures[key] = prefetch_pool.submit(_synth_slot, target_idx, v_cur, r_cur, l_cur)
 
             try:
                 while idx < len(self._items):
@@ -944,23 +1242,31 @@ class WindowsTTSEngine:
                     self._cur_idx = idx
                     item = self._items[idx]
                     if on_item is not None:
-                        on_item(idx, item)
+                        on_item(gen, idx, item)
 
-                    fut = futures.pop(idx, None)
+                    # Sonraki 2 cümleyi paralel arka planda hazırla
+                    _ensure_prefetched(idx + 1)
+                    _ensure_prefetched(idx + 2)
+
+                    cur_key = (idx, self._voice_id, self._rate, self._forced_lang)
+                    fut = futures.pop(cur_key, None)
                     if fut is not None:
                         wav_p = fut.result()
                     else:
-                        wav_p = _synth_cached_slot(idx, self._voice_id, self._rate)
-
-                    # Mevcut cümle çalmaya başlar başlamaz sonraki cümleyi arka planda hazırla
-                    _schedule_prefetch(idx + 1)
+                        wav_p = _synth_slot(idx, self._voice_id, self._rate, self._forced_lang)
 
                     if self._stopped or self._session_gen != gen:
                         return
                     while self._paused and not self._stopped and self._session_gen == gen:
-                        time.sleep(0.05)
+                        if self._jump_event.is_set():
+                            break
+                        time.sleep(0.04)
                     if self._stopped or self._session_gen != gen:
                         return
+                    if self._jump_event.is_set():
+                        self._jump_event.clear()
+                        if self._next_idx_req is not None:
+                            continue
 
                     if not self._player.open_and_play(wav_p):
                         raise RuntimeError("Windows ses cihazı başlatılamadı.")
@@ -971,13 +1277,14 @@ class WindowsTTSEngine:
                             self._player.stop_and_close()
                             break
                         if self._paused:
-                            time.sleep(0.05)
+                            time.sleep(0.04)
                             continue
                         if self._player.mode() == "stopped":
                             break
                         time.sleep(0.03)
                     else:
-                        self._player.stop_and_close()
+                        if self._session_gen == gen:
+                            self._player.stop_and_close()
                         return
 
                     if self._next_idx_req is not None:
@@ -986,14 +1293,18 @@ class WindowsTTSEngine:
 
                 if not self._stopped and self._session_gen == gen:
                     self._stopped = True
+                    self._player.stop_and_close()
                     if on_done is not None:
-                        on_done()
+                        on_done(gen)
             except Exception as exc:
                 if not self._stopped and self._session_gen == gen:
                     self._stopped = True
+                    self._player.stop_and_close()
                     if on_error is not None:
-                        on_error(str(exc))
+                        on_error(gen, str(exc))
             finally:
+                for f in futures.values():
+                    f.cancel()
                 try:
                     prefetch_pool.shutdown(wait=False, cancel_futures=True)
                 except Exception:
@@ -1003,18 +1314,37 @@ class WindowsTTSEngine:
         self._play_thread.start()
 
     def pause(self):
+        if self._stopped:
+            return
         self._paused = True
         self._player.pause()
 
     def resume(self):
+        if self._stopped:
+            return
         self._paused = False
         self._player.resume()
 
     def set_rate(self, rate: float):
         self._rate = max(0.5, min(2.0, float(rate)))
+        if not self._stopped and self._items:
+            self._next_idx_req = self._cur_idx
+            self._paused = False
+            self._jump_event.set()
 
     def set_voice(self, voice_id: str):
         self._voice_id = voice_id or self.AUTO_VOICE_ID
+        if not self._stopped and self._items:
+            self._next_idx_req = self._cur_idx
+            self._paused = False
+            self._jump_event.set()
+
+    def set_forced_lang(self, lang_code: str):
+        self._forced_lang = lang_code if lang_code in ("auto", "tr", "en") else "auto"
+        if not self._stopped and self._items:
+            self._next_idx_req = self._cur_idx
+            self._paused = False
+            self._jump_event.set()
 
     def skip_delta(self, delta: int):
         if self._stopped or not self._items:
@@ -1028,6 +1358,7 @@ class WindowsTTSEngine:
             self._session_gen += 1
             self._stopped = True
             self._paused = False
+            self._next_idx_req = None
             self._jump_event.set()
         self._player.stop_and_close()
 
@@ -1051,6 +1382,10 @@ class WindowsTTSEngine:
                 proc.terminate()
             except Exception:
                 pass
+        try:
+            shutil.rmtree(self._tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
 
 
 _GLOBAL_TTS: WindowsTTSEngine | None = None

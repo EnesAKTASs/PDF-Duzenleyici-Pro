@@ -3,6 +3,13 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.3.0 — İnsan Doğallığında Çift Dilli Sesli Okuma & Ekran Görüntüsü Tablodan Excel (2026-12-16)
+
+- İnsan Doğallığında Sesli Okuma (TTS) Yeniden İnşası: Varsayılan ses seçiminde robotik Windows sesi yerine varsa Gemini Studio Neural AI insan sesleri (Kadın: Aoede/Kore, Erkek: Charon/Puck/Fenrir) veya açık kaynak Piper Çevrimdışı Nöral ses paketi (TR Kadın: İlkiz, TR Erkek: Fahrettin, EN Kadın: Amy, EN Erkek: Ryan) kullanılır.
+- Türkçe / İngilizce Dil Seçici & Tek Tıkla Çevrimdışı Nöral Ses Kurulumu: Üst ses çubuğuna açık 'Dil' (Otomatik / Türkçe / İngilizce) seçimi, sayfa-bağlamlı dil tespiti ve '⬇ Nöral Ses İndir' butonu eklendi.
+- Başlat / Duraklat / Durdur Düzeltmesi: Windows WinMM MCI cihazlarının thread-affinity (Hata 263) sorunu tek kalıcı ses aktörüne taşınarak çözüldü; duraklatma, devam etme, ileri/geri atlama ve durdurma anında hatasız çalışır ve okunan cümleyi otomatik ekrana kaydırır.
+- Görsel / Ekran Görüntüsü Tablolardan Excel Çıkarma: Metin katmanı olmayan raster resim veya ekran görüntüsü şeklindeki PDF tabloları artık seçildiğinde multimodal AI Vision (yapılandırılmışsa) ve C-hızlı PIL Piksel Izgara + WinRT OCR ile otomatik hücrelere ayrılıp Excel/CSV'ye aktarılır.
+
 ## v3.2.2 — Uzaktan Güncelleme Döngüsü Düzeltmesi (Kurulu EXE Uyumluluğu) (2026-12-16)
 
 - Kurulu EXE'de (v2.2.x / v2.3.0 çalışma zamanı) bulunmayan stdlib 'wave' modül bağımlılığı kaldırılarak saf struct tabanlı WAV okuyucu/yazıcıya geçildi; böylece v3.2.x uzaktan güncellemesi artık geri sarma (rollback) olmadan ilk seferde devreye giriyor.

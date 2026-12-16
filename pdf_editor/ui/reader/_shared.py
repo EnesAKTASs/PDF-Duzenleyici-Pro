@@ -97,15 +97,19 @@ from pdf_editor.core.signatures import (
     copy_pil_image_to_clipboard,
 )
 from pdf_editor.core.table_export import (
+    _render_region_for_table_ocr,
     export_tables_to_csv,
     export_tables_to_xlsx,
     extract_tables_from_document,
     extract_tables_from_page,
+    extract_tables_from_region_image,
     tables_to_tsv,
 )
 from pdf_editor.core.tts_engine import (
     WindowsTTSEngine,
+    download_and_install_piper_pack,
     get_tts_engine,
+    is_piper_pack_ready,
     split_page_sentences,
 )
 from pdf_editor.core.ocr_engine import (

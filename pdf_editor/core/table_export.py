@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import base64
+import bisect
 import csv
 import io
+import json
+import os
 import re
 import statistics
+import tempfile
+import urllib.error
+import urllib.request
 import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 import pymupdf
+from PIL import Image, ImageFilter, ImageOps
 
 
 def _clean_cell_text(val) -> str:
@@ -189,10 +197,329 @@ def _clip_has_table_lines(page: pymupdf.Page, clip_r: pymupdf.Rect) -> bool:
     return False
 
 
+def _cluster_true_indices(vals: bytes, thresh_dark_frac: float) -> list[tuple[int, int]]:
+    """PIL 1px projeksiyonundan koyu çizgi bantlarının (baş, bitiş) piksel aralıklarını çıkarır."""
+    cutoff = int(round(255.0 * (1.0 - thresh_dark_frac)))
+    hits = [idx for idx, b_val in enumerate(vals) if b_val <= cutoff]
+    if not hits:
+        return []
+    groups = [[hits[0]]]
+    for i in hits[1:]:
+        if i <= groups[-1][-1] + 2:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    return [(g[0], g[-1]) for g in groups]
+
+
+def _render_region_for_table_ocr(page: pymupdf.Page, clip_r: pymupdf.Rect) -> Image.Image:
+    """Seçilen PDF bölgesini tablo okuma için keskin RGB PIL görüntüsüne çevirir."""
+    safe_r = clip_r.intersect(page.rect)
+    if safe_r.is_empty or safe_r.width < 2 or safe_r.height < 2:
+        safe_r = clip_r
+    max_side = max(1.0, safe_r.width, safe_r.height)
+    scale = min(4.2, max(2.2, 1600.0 / max_side))
+    pix = page.get_pixmap(clip=safe_r, matrix=pymupdf.Matrix(scale, scale), alpha=False)
+    return Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+
+def _extract_table_rows_via_ai_vision(pil_img: Image.Image) -> list[list[str]]:
+    """Yapılandırılmış multimodal AI (Gemini / OpenAI / Anthropic) ile ekran görüntüsünden tablo matrisi okur."""
+    try:
+        from pdf_editor.services.translator import TranslationConfigManager
+        cfg = TranslationConfigManager()
+    except Exception:
+        return []
+
+    active = str(cfg.data.get("active_provider") or "gemini")
+    order = [active] + [p for p in ("gemini", "openai", "anthropic", "openai_compat") if p != active]
+
+    # Yüksek kalite ama kompakt PNG byte
+    work_im = pil_img.copy()
+    if max(work_im.size) > 1800:
+        work_im.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    work_im.save(buf, format="PNG")
+    b64_png = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    prompt = (
+        "Extract the table shown in this image accurately as JSON. "
+        "Preserve every row, column header, symbol (e.g. 'x | y', '0', '1'), Turkish characters, and numbers exactly. "
+        "Return ONLY valid JSON matching {\"rows\": [[\"col1\", \"col2\"], ...]} with no explanation."
+    )
+
+    def _parse_json_rows(raw_txt: str) -> list[list[str]]:
+        txt = (raw_txt or "").strip()
+        if "```" in txt:
+            m_fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", txt, flags=re.IGNORECASE)
+            if m_fence:
+                txt = m_fence.group(1).strip()
+        data = json.loads(txt)
+        if isinstance(data, dict) and isinstance(data.get("rows"), list):
+            rows_raw = data["rows"]
+        elif isinstance(data, list):
+            rows_raw = data
+        else:
+            return []
+        return _normalize_table_rows(rows_raw)
+
+    for pid in order:
+        p_cfg = cfg.get_provider_config(pid)
+        key = str(p_cfg.get("api_key") or "").strip()
+        if not key:
+            continue
+
+        if pid == "gemini":
+            cand_models = []
+            for m in (str(p_cfg.get("model") or "").strip(), "gemini-2.5-flash"):
+                if m and m not in cand_models:
+                    cand_models.append(m)
+            for mdl in cand_models:
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+                    body = {
+                        "contents": [{"parts": [{"inlineData": {"mimeType": "image/png", "data": b64_png}}, {"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                    }
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(body).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=18) as resp:
+                        res = json.loads(resp.read().decode("utf-8"))
+                    for c in res.get("candidates") or ():
+                        parts = (c.get("content") or {}).get("parts") or ()
+                        txt = "".join(str(p.get("text") or "") for p in parts)
+                        rows = _parse_json_rows(txt)
+                        if rows:
+                            return rows
+                except Exception:
+                    continue
+
+        elif pid in ("openai", "openai_compat"):
+            base_url = str(p_cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+            mdl = str(p_cfg.get("model") or "gpt-4o-mini").strip()
+            try:
+                body = {
+                    "model": mdl,
+                    "temperature": 0.0,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_png}"}},
+                        ],
+                    }],
+                }
+                req = urllib.request.Request(
+                    f"{base_url}/chat/completions",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=18) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                txt = (((res.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+                rows = _parse_json_rows(txt)
+                if rows:
+                    return rows
+            except Exception:
+                continue
+
+        elif pid == "anthropic":
+            mdl = str(p_cfg.get("model") or "claude-3-5-sonnet-latest").strip()
+            try:
+                body = {
+                    "model": mdl,
+                    "max_tokens": 2048,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64_png}},
+                            {"type": "text", "text": prompt},
+                        ],
+                    }],
+                }
+                req = urllib.request.Request(
+                    "https://api.anthropic.com/v1/messages",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=18) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                txt = "".join(str(b.get("text") or "") for b in (res.get("content") or ()) if b.get("type") == "text")
+                rows = _parse_json_rows(txt)
+                if rows:
+                    return rows
+            except Exception:
+                continue
+
+    return []
+
+
+def _extract_table_rows_via_pixel_ocr(pil_img: Image.Image) -> list[list[str]]:
+    """Çevrimdışı yedek: C hızlı PIL piksel ızgara tespiti + kenarlık temizlenmiş WinRT OCR."""
+    try:
+        from pdf_editor.core.ocr_engine import ocr_image_files
+    except Exception:
+        return []
+
+    gray = ImageOps.grayscale(pil_img)
+    w, h = gray.size
+    if w < 12 or h < 12:
+        return []
+
+    bw_lines = gray.point(lambda v: 0 if v < 145 else 255)
+    row_proj = bw_lines.resize((1, h), Image.Resampling.BOX).tobytes()
+    col_proj = bw_lines.resize((w, 1), Image.Resampling.BOX).tobytes()
+    y_bands = _cluster_true_indices(row_proj, 0.52)
+    x_bands = _cluster_true_indices(col_proj, 0.52)
+
+    # Kenarlık çizgilerini sil ve renkli hücre dolgularını (sarı/açık mavi) beyazlaştır
+    ink_clean = gray.point(lambda v: 0 if v < 105 else 255)
+    from PIL import ImageDraw
+    drw = ImageDraw.Draw(ink_clean)
+    for xa, xb in x_bands:
+        drw.rectangle([max(0, xa - 2), 0, min(w - 1, xb + 2), h - 1], fill=255)
+    for ya, yb in y_bands:
+        drw.rectangle([0, max(0, ya - 2), w - 1, min(h - 1, yb + 2)], fill=255)
+
+    pad = 36
+    scale = 2 if max(w, h) >= 500 else 3
+    up_img = ImageOps.expand(
+        ink_clean.resize((w * scale, h * scale), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(0.5)),
+        border=pad,
+        fill=255,
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_png = os.path.join(td, "tbl_ocr.png")
+        up_img.save(tmp_png)
+        ocr_res = ocr_image_files([tmp_png])
+        lines = (ocr_res[0].get("lines") or ()) if ocr_res else ()
+
+    ocr_words: list[tuple[float, float, float, float, str]] = []
+    for ln in lines:
+        for w_item in ln.get("words") or ():
+            txt = str(w_item.get("text") or "").strip()
+            if not txt:
+                continue
+            ox0 = (float(w_item["x"]) - pad) / scale
+            oy0 = (float(w_item["y"]) - pad) / scale
+            ox1 = ox0 + float(w_item["w"]) / scale
+            oy1 = oy0 + float(w_item["h"]) / scale
+            ocr_words.append((ox0, oy0, ox1, oy1, txt))
+
+    if not ocr_words:
+        return []
+
+    if len(y_bands) >= 2 and len(x_bands) >= 2:
+        row_ranges = [(y_bands[i][1], y_bands[i + 1][0]) for i in range(len(y_bands) - 1) if y_bands[i + 1][0] - y_bands[i][1] >= 6]
+        col_ranges = [(x_bands[j][1], x_bands[j + 1][0]) for j in range(len(x_bands) - 1) if x_bands[j + 1][0] - x_bands[j][1] >= 6]
+        if row_ranges and col_ranges:
+            mat = [["" for _ in col_ranges] for _ in row_ranges]
+            y_mids = [(a + b) * 0.5 for a, b in row_ranges]
+            x_mids = [(a + b) * 0.5 for a, b in col_ranges]
+            for ox0, oy0, ox1, oy1, txt in sorted(ocr_words, key=lambda item: (item[1], item[0])):
+                cx = (ox0 + ox1) * 0.5
+                cy = (oy0 + oy1) * 0.5
+                ri = min(range(len(y_mids)), key=lambda idx: abs(cy - y_mids[idx]))
+                ci = min(range(len(x_mids)), key=lambda idx: abs(cx - x_mids[idx]))
+                mat[ri][ci] = f"{mat[ri][ci]} {txt}".strip() if mat[ri][ci] else txt
+            return _normalize_table_rows(mat)
+
+    # Kenarlıksız görsel tablo -> OCR kelimelerini (x, y) satır/sütunlarına kümele
+    sorted_w = sorted(ocr_words, key=lambda item: ((item[1] + item[3]) * 0.5, item[0]))
+    heights = [max(6.0, item[3] - item[1]) for item in sorted_w]
+    med_h = statistics.median(heights) if heights else 12.0
+    row_tol = max(4.0, med_h * 0.55)
+    rows_w: list[list[tuple]] = []
+    cur_r: list[tuple] = []
+    cur_y: float | None = None
+    for item in sorted_w:
+        ym = (item[1] + item[3]) * 0.5
+        if cur_y is None or abs(ym - cur_y) <= row_tol:
+            cur_r.append(item)
+            cur_y = ym if cur_y is None else (cur_y * 0.7 + ym * 0.3)
+        else:
+            rows_w.append(sorted(cur_r, key=lambda t: t[0]))
+            cur_r = [item]
+            cur_y = ym
+    if cur_r:
+        rows_w.append(sorted(cur_r, key=lambda t: t[0]))
+    gap_t = max(8.0, med_h * 0.9)
+    rcells = []
+    spans = []
+    for rw in rows_w:
+        cells = []
+        cx0, cx1, pts = rw[0][0], rw[0][2], [rw[0][4]]
+        for it in rw[1:]:
+            if it[0] - cx1 > gap_t:
+                cells.append((cx0, cx1, " ".join(pts)))
+                cx0, cx1, pts = it[0], it[2], [it[4]]
+            else:
+                cx1 = max(cx1, it[2])
+                pts.append(it[4])
+        cells.append((cx0, cx1, " ".join(pts)))
+        rcells.append(cells)
+        if len(cells) >= 2:
+            spans.extend((c[0], c[1]) for c in cells)
+    if not spans:
+        spans = [(c[0], c[1]) for r in rcells for c in r]
+    spans.sort(key=lambda sp: sp[0])
+    bands: list[list[float]] = []
+    for s0, s1 in spans:
+        if not bands or s0 > bands[-1][1] + 4.0:
+            bands.append([s0, s1])
+        else:
+            bands[-1][1] = max(bands[-1][1], s1)
+    if len(bands) < 2:
+        return _normalize_table_rows([[" ".join(c[2] for c in r)] for r in rcells])
+    mat = []
+    for r in rcells:
+        out_r = [""] * len(bands)
+        for cx0, cx1, txt in r:
+            mid = (cx0 + cx1) * 0.5
+            bi = min(range(len(bands)), key=lambda i: 0.0 if bands[i][0] <= mid <= bands[i][1] else min(abs(mid - bands[i][0]), abs(mid - bands[i][1])))
+            out_r[bi] = f"{out_r[bi]} {txt}".strip() if out_r[bi] else txt
+        mat.append(out_r)
+    return _normalize_table_rows(mat)
+
+
+def extract_tables_from_region_image(
+    pil_img: Image.Image,
+    page_idx: int = 0,
+    bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
+) -> list[dict]:
+    """Ekran görüntüsü veya taranmış resim halindeki tablo görselinden önce AI Vision, yoksa Piksel-OCR ile tablo çıkarır."""
+    rows = _extract_table_rows_via_ai_vision(pil_img)
+    strategy = "ai_vision"
+    if not rows:
+        rows = _extract_table_rows_via_pixel_ocr(pil_img)
+        strategy = "pixel_ocr"
+    if not rows:
+        return []
+    return [{
+        "page_idx": int(page_idx),
+        "table_idx": 1,
+        "title": f"Sayfa {page_idx + 1} - Görsel Tablo",
+        "rows": rows,
+        "row_count": len(rows),
+        "col_count": max(len(r) for r in rows),
+        "bbox": tuple(float(v) for v in bbox),
+        "strategy": strategy,
+    }]
+
+
 def extract_tables_from_page(
     page: pymupdf.Page,
     page_idx: int = 0,
     clip_disp_rect: pymupdf.Rect | tuple[float, float, float, float] | None = None,
+    *,
+    allow_raster_fallback: bool = True,
 ) -> list[dict]:
     """
     Sayfadaki (veya belirtilen kırpma kutusundaki) PDF tablolarını bulur.
@@ -270,6 +597,14 @@ def extract_tables_from_page(
                 "bbox": tuple(float(v) for v in clip_r),
                 "strategy": "word_cluster",
             })
+
+    # PDF üzerinde metin katmanı olmayan ekran görüntüsü/taranmış resim tablo ise görsel analiz çalıştır
+    if not extracted and clip_r is not None and allow_raster_fallback:
+        try:
+            reg_img = _render_region_for_table_ocr(page, clip_r)
+            extracted = extract_tables_from_region_image(reg_img, page_idx=page_idx, bbox=tuple(clip_r))
+        except Exception:
+            pass
 
     return extracted
 

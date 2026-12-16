@@ -291,6 +291,7 @@ class ReaderDocumentMixin:
             ("lbl_tts_status", "text_muted"),
             ("_tts_lbl_title", "text_main"),
             ("_tts_lbl_rate", "text_muted"),
+            ("_tts_lbl_lang", "text_muted"),
             ("_tts_lbl_voice", "text_muted"),
             ("lbl_measure_readout", "text_main"),
         ):
@@ -1186,6 +1187,12 @@ class ReaderDocumentMixin:
                 except Exception:
                     pass
                 setattr(self, job_attr, None)
+        for st_job in getattr(self, "_startup_jobs", ()):
+            try:
+                self.after_cancel(st_job)
+            except Exception:
+                pass
+        self._startup_jobs = []
 
         self.translation_cache.close()
 

@@ -1479,7 +1479,7 @@ class ReaderTranslationOcrMixin:
         if not still_alive:
             launch_restart_or_installer(apply_kind, target_path, reopen_pdf_path=reopen_pdf)
 
-    # ======================== 14. WINDOWS YERLEŞİK SESLİ OKUMA (READ ALOUD) ========================
+    # ======================== 14. WINDOWS / AI / PİPER SESLİ OKUMA (READ ALOUD) ========================
     def _ensure_tts_engine(self) -> WindowsTTSEngine:
         if getattr(self, "_tts_engine", None) is None:
             self._tts_engine = get_tts_engine()
@@ -1503,7 +1503,9 @@ class ReaderTranslationOcrMixin:
         labels: list[str] = []
         vmap: dict[str, str] = {}
         for v in voices:
-            lbl = v["name"] if v.get("engine") in ("auto", "gemini") else f"{v['name']} ({v.get('lang', '')})"
+            lbl = v["name"]
+            if lbl in vmap:
+                lbl = f"{lbl} [{v.get('lang', '')}]"
             labels.append(lbl)
             vmap[lbl] = v["id"]
         self._tts_voice_map = vmap
@@ -1512,6 +1514,46 @@ class ReaderTranslationOcrMixin:
         if cur not in vmap and labels:
             self.cmb_tts_voice.set(labels[0])
             self._ensure_tts_engine().set_voice(vmap[labels[0]])
+        if hasattr(self, "btn_tts_dl_piper"):
+            if is_piper_pack_ready():
+                self.btn_tts_dl_piper.pack_forget()
+            elif not self.btn_tts_dl_piper.winfo_manager():
+                self.btn_tts_dl_piper.pack(side="left", padx=(0, 8), before=self.lbl_tts_status)
+
+    def _start_piper_pack_download(self):
+        if getattr(self, "_tts_piper_dl_running", False):
+            return
+        self._tts_piper_dl_running = True
+        if hasattr(self, "btn_tts_dl_piper"):
+            self.btn_tts_dl_piper.configure(state="disabled", text="⏳ İndiriliyor...")
+        self.lbl_tts_status.configure(text="⬇ Çevrimdışı TR + EN Kadın/Erkek nöral ses paketi hazırlanıyor...")
+
+        def _worker():
+            try:
+                voices = download_and_install_piper_pack(
+                    progress_cb=lambda _f, msg: self._ui_dispatcher.post(
+                        lambda m=msg: self.lbl_tts_status.configure(text=m) if self.winfo_exists() else None
+                    )
+                )
+                self._ui_dispatcher.post(self._on_piper_pack_ready, voices, "")
+            except Exception as exc:
+                self._ui_dispatcher.post(self._on_piper_pack_ready, [], str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_piper_pack_ready(self, _voices: list[dict], err: str):
+        self._tts_piper_dl_running = False
+        if not self.winfo_exists():
+            return
+        if err:
+            if hasattr(self, "btn_tts_dl_piper"):
+                self.btn_tts_dl_piper.configure(state="normal", text="⬇ Nöral Ses İndir")
+            self.lbl_tts_status.configure(text=f"⚠ Ses paketi indirilemedi: {err[:55]}")
+            return
+        if hasattr(self, "btn_tts_dl_piper"):
+            self.btn_tts_dl_piper.pack_forget()
+        self.lbl_tts_status.configure(text="✓ Çevrimdışı TR & EN Kadın/Erkek nöral sesleri kuruldu!")
+        self._populate_tts_voices_async()
 
     def open_read_aloud_bar(self, auto_start: bool = True):
         if not getattr(self, "_tts_bar_visible", False):
@@ -1533,6 +1575,14 @@ class ReaderTranslationOcrMixin:
         except Exception:
             return 1.0
 
+    def _selected_tts_lang(self) -> str:
+        raw = (self.cmb_tts_lang.get() if hasattr(self, "cmb_tts_lang") else "Otomatik").strip().lower()
+        if raw.startswith("türk") or raw == "tr":
+            return "tr"
+        if raw.startswith("ing") or raw == "en":
+            return "en"
+        return "auto"
+
     def _selected_tts_voice_id(self) -> str:
         lbl = self.cmb_tts_voice.get() if hasattr(self, "cmb_tts_voice") else ""
         return getattr(self, "_tts_voice_map", {}).get(lbl, "")
@@ -1542,6 +1592,13 @@ class ReaderTranslationOcrMixin:
         if getattr(self, "_tts_engine", None) is not None:
             self._tts_engine.set_rate(rate)
         self.status_label.configure(text=f"Sesli okuma hızı: {rate:.1f}x")
+
+    def _on_tts_lang_change(self, _val=None):
+        lang_c = self._selected_tts_lang()
+        if getattr(self, "_tts_engine", None) is not None:
+            self._tts_engine.set_forced_lang(lang_c)
+        lbl = {"tr": "Türkçe", "en": "İngilizce"}.get(lang_c, "Otomatik")
+        self.status_label.configure(text=f"Sesli okuma dili: {lbl}")
 
     def _on_tts_voice_change(self, _val=None):
         vid = self._selected_tts_voice_id()
@@ -1575,6 +1632,7 @@ class ReaderTranslationOcrMixin:
                     "lo": s["lo"],
                     "hi": s["hi"],
                     "text": s["text"],
+                    "page_lang": s.get("page_lang", ""),
                     "sent_num": s_i,
                     "page_total": len(sents),
                 })
@@ -1587,6 +1645,7 @@ class ReaderTranslationOcrMixin:
         if not self._tts_bar_visible:
             self._tts_bar_visible = True
             self._sync_top_bars_visibility()
+            self._populate_tts_voices_async()
         queue = self._build_tts_queue(from_selection=from_selection)
         if not queue:
             self.lbl_tts_status.configure(text="Okunacak metin katmanı bulunamadı (taranmış sayfa için OCR uygulayın).")
@@ -1598,14 +1657,18 @@ class ReaderTranslationOcrMixin:
         eng = self._ensure_tts_engine()
         if hasattr(self, "btn_tts_play"):
             self.btn_tts_play.configure(text="⏸ Duraklat")
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(text="⏳ Ses hazırlanıyor...")
 
         eng.speak_queue(
             queue,
             voice_id=self._selected_tts_voice_id(),
             rate=self._selected_tts_rate(),
-            on_item=lambda idx, item: self._ui_dispatcher.post(self._on_tts_sentence_progress, idx, item),
-            on_done=lambda: self._ui_dispatcher.post(self._on_tts_finished),
-            on_error=lambda err: self._ui_dispatcher.post(self._on_tts_error, err),
+            forced_lang=self._selected_tts_lang(),
+            session_gen_cb=lambda g: setattr(self, "_tts_ui_gen", g),
+            on_item=lambda g, idx, item: self._ui_dispatcher.post(self._on_tts_sentence_progress, g, idx, item),
+            on_done=lambda g: self._ui_dispatcher.post(self._on_tts_finished, g),
+            on_error=lambda g, err: self._ui_dispatcher.post(self._on_tts_error, g, err),
         )
 
     def toggle_read_aloud_play_pause(self):
@@ -1625,9 +1688,12 @@ class ReaderTranslationOcrMixin:
     def skip_read_aloud(self, delta: int):
         eng = getattr(self, "_tts_engine", None)
         if eng is not None and eng.is_playing:
+            if hasattr(self, "btn_tts_play"):
+                self.btn_tts_play.configure(text="⏸ Duraklat")
             eng.skip_delta(delta)
 
     def stop_read_aloud(self):
+        self._tts_ui_gen = getattr(self, "_tts_ui_gen", 0) + 1
         if getattr(self, "_tts_engine", None) is not None:
             self._tts_engine.stop()
         if hasattr(self, "canvas"):
@@ -1637,10 +1703,17 @@ class ReaderTranslationOcrMixin:
         if hasattr(self, "lbl_tts_status"):
             self.lbl_tts_status.configure(text="Durduruldu")
 
-    def _on_tts_sentence_progress(self, idx: int, item: dict):
-        if not self.winfo_exists() or self.doc is None:
+    def _on_tts_sentence_progress(self, gen: int, idx: int | None = None, item: dict | None = None):
+        # Eski 2-argümanlı test çağrılarıyla (idx, item) geriye dönük uyum:
+        if isinstance(idx, dict) and item is None:
+            item = idx
+            idx = gen
+            gen = getattr(self, "_tts_ui_gen", 0)
+        elif gen != getattr(self, "_tts_ui_gen", 0):
             return
-        self._tts_cur_idx = idx
+        if not self.winfo_exists() or self.doc is None or item is None:
+            return
+        self._tts_cur_idx = int(idx or 0)
         p_idx = int(item["page_idx"])
         if self._get_rendered_page_by_id(p_idx) is None:
             self.go_to_page(p_idx)
@@ -1657,12 +1730,26 @@ class ReaderTranslationOcrMixin:
                         rx0 - 2, ry0 - 1, rx1 + 2, ry1 + 1,
                         outline="#D97706", fill="#FDE68A", stipple="gray25", width=1.6, tags="tts_highlight",
                     )
+                if rects:
+                    sr_parts = str(self.canvas.cget("scrollregion") or "").split()
+                    tot_h = (float(sr_parts[3]) - float(sr_parts[1])) if len(sr_parts) == 4 else 0.0
+                    if tot_h > 1.0:
+                        first_y0 = rects[0][1]
+                        last_y1 = rects[-1][3]
+                        vis_top = self.canvas.canvasy(0)
+                        vis_bot = self.canvas.canvasy(max(100, self.canvas.winfo_height()))
+                        if first_y0 < vis_top + 20 or last_y1 > vis_bot - 30:
+                            self.canvas.yview_moveto(max(0.0, (first_y0 - 90.0) / tot_h))
+                            if self.view_mode == "continuous":
+                                self._schedule_continuous_sync()
         if hasattr(self, "lbl_tts_status"):
             self.lbl_tts_status.configure(
                 text=f"Sayfa {p_idx + 1} • Cümle {item['sent_num']}/{item['page_total']} okunuyor"
             )
 
-    def _on_tts_finished(self):
+    def _on_tts_finished(self, gen: int = 0):
+        if gen and gen != getattr(self, "_tts_ui_gen", 0):
+            return
         if not self.winfo_exists():
             return
         self.canvas.delete("tts_highlight")
@@ -1671,7 +1758,9 @@ class ReaderTranslationOcrMixin:
         if hasattr(self, "lbl_tts_status"):
             self.lbl_tts_status.configure(text="✓ Okuma tamamlandı")
 
-    def _on_tts_error(self, err_msg: str):
+    def _on_tts_error(self, gen: int = 0, err_msg: str = ""):
+        if gen and gen != getattr(self, "_tts_ui_gen", 0):
+            return
         if not self.winfo_exists():
             return
         self.canvas.delete("tts_highlight")

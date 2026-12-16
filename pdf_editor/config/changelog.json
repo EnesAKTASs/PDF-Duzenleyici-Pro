@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.3.0",
+    "date": "2026-12-16",
+    "title": "İnsan Doğallığında Çift Dilli Sesli Okuma & Ekran Görüntüsü Tablodan Excel",
+    "highlights": [
+      "İnsan Doğallığında Sesli Okuma (TTS) Yeniden İnşası: Varsayılan ses seçiminde robotik Windows sesi yerine varsa Gemini Studio Neural AI insan sesleri (Kadın: Aoede/Kore, Erkek: Charon/Puck/Fenrir) veya açık kaynak Piper Çevrimdışı Nöral ses paketi (TR Kadın: İlkiz, TR Erkek: Fahrettin, EN Kadın: Amy, EN Erkek: Ryan) kullanılır.",
+      "Türkçe / İngilizce Dil Seçici & Tek Tıkla Çevrimdışı Nöral Ses Kurulumu: Üst ses çubuğuna açık 'Dil' (Otomatik / Türkçe / İngilizce) seçimi, sayfa-bağlamlı dil tespiti ve '⬇ Nöral Ses İndir' butonu eklendi.",
+      "Başlat / Duraklat / Durdur Düzeltmesi: Windows WinMM MCI cihazlarının thread-affinity (Hata 263) sorunu tek kalıcı ses aktörüne taşınarak çözüldü; duraklatma, devam etme, ileri/geri atlama ve durdurma anında hatasız çalışır ve okunan cümleyi otomatik ekrana kaydırır.",
+      "Görsel / Ekran Görüntüsü Tablolardan Excel Çıkarma: Metin katmanı olmayan raster resim veya ekran görüntüsü şeklindeki PDF tabloları artık seçildiğinde multimodal AI Vision (yapılandırılmışsa) ve C-hızlı PIL Piksel Izgara + WinRT OCR ile otomatik hücrelere ayrılıp Excel/CSV'ye aktarılır."
+    ]
+  },
+  {
     "version": "3.2.2",
     "date": "2026-12-16",
     "title": "Uzaktan Güncelleme Döngüsü Düzeltmesi (Kurulu EXE Uyumluluğu)",
