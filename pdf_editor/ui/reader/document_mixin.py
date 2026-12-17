@@ -430,7 +430,8 @@ class ReaderDocumentMixin:
     def _prune_render_cache_to(self, max_bytes: int):
         while len(self._page_image_cache) > 1 and self._cache_bytes_used > max_bytes:
             _, evicted = self._page_image_cache.popitem(last=False)
-            self._cache_bytes_used = max(0, self._cache_bytes_used - evicted.width * evicted.height * 3)
+            chans = max(1, len(getattr(evicted, "getbands", lambda: ("R", "G", "B"))()))
+            self._cache_bytes_used = max(0, self._cache_bytes_used - evicted.width * evicted.height * chans)
 
     def _save_active_tab_snapshot(self, prune_passive: bool = False):
         if not self._active_tab_id or self._active_tab_id not in self._tab_order:
@@ -465,6 +466,7 @@ class ReaderDocumentMixin:
             "page_versions": self._page_versions,
             "page_sizes_pt": self._page_sizes_pt,
             "fallback_unsaved_tmp": self._fallback_unsaved_tmp,
+            "requires_full_rewrite": getattr(self, "_requires_full_rewrite", False),
             "toc_all_entries": list(self._toc_all_entries),
             "toc_source_kind": self._toc_source_kind,
             "toc_scan_pending": self._toc_scan_pending,
@@ -474,6 +476,7 @@ class ReaderDocumentMixin:
 
     def _detach_empty_doc_caches(self):
         self._doc_password = None
+        self._requires_full_rewrite = False
         self._sticky_cache = {}
         self._freetext_meta = {}
         self._ink_undo_stack = []
@@ -535,6 +538,7 @@ class ReaderDocumentMixin:
         self._page_versions = st["page_versions"]
         self._page_sizes_pt = st["page_sizes_pt"]
         self._fallback_unsaved_tmp = st["fallback_unsaved_tmp"]
+        self._requires_full_rewrite = bool(st.get("requires_full_rewrite", False))
         self._continuous_layout.clear()
         self._continuous_y_ends.clear()
         self._continuous_rendered_set.clear()
@@ -933,6 +937,7 @@ class ReaderDocumentMixin:
                     self._save_active_tab_snapshot(prune_passive=True)
                 self._detach_empty_doc_caches()
                 self._fallback_unsaved_tmp = None
+                self._requires_full_rewrite = False
                 target_tid = f"tab_{self._next_tab_seq}"
                 self._next_tab_seq += 1
                 self._tab_order.append(target_tid)
@@ -973,6 +978,7 @@ class ReaderDocumentMixin:
             self._active_left_thumb_idx = None
             self._thumb_loaded_count = 0
             self.has_unsaved_annots = False
+            self._requires_full_rewrite = False
             self._save_active_tab_snapshot()
             self._save_recent_doc_state()
             self._mark_unsaved(False, force_ui=False)
@@ -1004,6 +1010,17 @@ class ReaderDocumentMixin:
             d.authenticate(self._doc_password)
         return d
 
+    def _doc_has_encryption(self, doc: pymupdf.Document | None) -> bool:
+        if doc is None:
+            return False
+        if self._doc_password or getattr(doc, "is_encrypted", False):
+            return True
+        try:
+            kind, _val = doc.xref_get_key(-1, "Encrypt")
+            return kind != "null"
+        except Exception:
+            return False
+
     def _write_doc_to_path(self, out_path: str):
         # Açık popup'ların içeriğini belgeye işle ve eski xref tutmamaları için kapat
         self._save_active_sticky_content_if_open()
@@ -1013,9 +1030,10 @@ class ReaderDocumentMixin:
 
         # Küçük resim iş parçacığının dosyayı kilitlemesini engelle
         self._thumb_gen += 1
-        enc_kwargs = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if self._doc_password else {}
+        enc_kwargs = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if self._doc_has_encryption(self.doc) else {}
+        must_rewrite = bool(getattr(self, "_requires_full_rewrite", False))
 
-        if is_same_path(self.doc_path, out_path) and self._fallback_unsaved_tmp is None:
+        if is_same_path(self.doc_path, out_path) and self._fallback_unsaved_tmp is None and not must_rewrite:
             # 1) Mümkünse artımlı (incremental) kayıt: çok hızlıdır ve xref numaralarını korur!
             # Not: PyMuPDF 2.1'de aynı açık Document üzerinde 2. kez saveIncr() çağrılırsa ilk EOF'a
             # geri dönüp önceki artımlı kaydı ezdiği için saveIncr() sonrası belge yeniden açılır.
@@ -1023,6 +1041,7 @@ class ReaderDocumentMixin:
                 try:
                     self.doc.saveIncr()
                     self.doc.close()
+                    self.doc = None
                     self.doc = self._reopen_doc_with_auth(out_path)
                     if self._active_tab_id and self._active_tab_id in self._tabs:
                         self._tabs[self._active_tab_id]["doc"] = self.doc
@@ -1034,12 +1053,28 @@ class ReaderDocumentMixin:
                     self._cache_bytes_used = 0
                     self._page_versions.clear()
                     return
+                except PermissionError:
+                    if self.doc is None and os.path.exists(out_path):
+                        try:
+                            self.doc = self._reopen_doc_with_auth(out_path)
+                            if self._active_tab_id and self._active_tab_id in self._tabs:
+                                self._tabs[self._active_tab_id]["doc"] = self.doc
+                        except Exception:
+                            pass
+                    raise
                 except Exception:
                     if self.doc is None and os.path.exists(out_path):
-                        self.doc = self._reopen_doc_with_auth(out_path)
+                        try:
+                            self.doc = self._reopen_doc_with_auth(out_path)
+                            if self._active_tab_id and self._active_tab_id in self._tabs:
+                                self._tabs[self._active_tab_id]["doc"] = self.doc
+                        except Exception:
+                            raise
+                    if self.doc is None:
+                        raise
 
         if is_same_path(self.doc_path, out_path):
-            fd, tmp_path = tempfile.mkstemp(suffix=".pdf", dir=os.path.dirname(out_path))
+            fd, tmp_path = tempfile.mkstemp(suffix=".pdf", dir=os.path.dirname(os.path.abspath(out_path)) or ".")
             os.close(fd)
             try:
                 self.doc.save(tmp_path, garbage=3, deflate=True, **enc_kwargs)
@@ -1050,31 +1085,67 @@ class ReaderDocumentMixin:
                 self.doc = self._reopen_doc_with_auth(out_path)
                 if self._active_tab_id and self._active_tab_id in self._tabs:
                     self._tabs[self._active_tab_id]["doc"] = self.doc
+                self._requires_full_rewrite = False
             except Exception as err:
-                # Veri kaybı koruması: os.replace başarısızsa (ör. dosya başka programda açıksa)
-                # tmp_path içindeki güncel anotasyonlu belgeyi bellekte açık tut!
+                # Veri kaybı koruması: tmp_path içindeki güncel belgeyi bellekte açık tut!
                 if self.doc is None and os.path.exists(tmp_path):
                     self._cleanup_fallback_tmp()
                     self._fallback_unsaved_tmp = tmp_path
-                    self.doc = self._reopen_doc_with_auth(tmp_path)
-                    if self._active_tab_id and self._active_tab_id in self._tabs:
-                        self._tabs[self._active_tab_id]["doc"] = self.doc
+                    try:
+                        self.doc = self._reopen_doc_with_auth(tmp_path)
+                        if self._active_tab_id and self._active_tab_id in self._tabs:
+                            self._tabs[self._active_tab_id]["doc"] = self.doc
+                    except Exception:
+                        pass
                 elif os.path.exists(tmp_path):
                     try:
                         os.remove(tmp_path)
                     except Exception:
                         pass
+                is_lock_err = isinstance(err, PermissionError) or getattr(err, "winerror", None) in (5, 32)
+                if is_lock_err:
+                    raise PermissionError(
+                        f"Dosya başka bir uygulamada açık olduğu için üzerine yazılamadı ({err}).\n\n"
+                        "Merak etmeyin: tüm çizim ve notlarınız bellekte korundu! "
+                        "Diğer programı kapatıp tekrar Ctrl+S yapabilir veya 'Dosya → Farklı Kaydet' ile yeni isimde kaydedebilirsiniz."
+                    ) from err
                 raise RuntimeError(
-                    f"Dosya başka bir uygulamada açık olduğu için üzerine yazılamadı ({err}).\n\n"
-                    "Merak etmeyin: tüm çizim ve notlarınız bellekte korundu! "
-                    "Diğer programı kapatıp tekrar Ctrl+S yapabilir veya 'Dosya → Farklı Kaydet' ile yeni isimde kaydedebilirsiniz."
+                    f"PDF dosyası kaydedilirken bir hata oluştu ({err}).\n\n"
+                    "Yaptığınız değişiklikler geçici bellekte korundu; 'Farklı Kaydet' ile başka bir konuma kaydedebilirsiniz."
                 ) from err
         else:
-            self.doc.save(out_path, garbage=3, deflate=True, **enc_kwargs)
-            self.doc.close()
-            self._cleanup_fallback_tmp()
-            self.doc = self._reopen_doc_with_auth(out_path)
-            self.doc_path = out_path
+            target_dir = os.path.dirname(os.path.abspath(out_path)) or "."
+            os.makedirs(target_dir, exist_ok=True)
+            fd, tmp_out = tempfile.mkstemp(prefix=".pdfsave_", suffix=".pdf", dir=target_dir)
+            os.close(fd)
+            try:
+                self.doc.save(tmp_out, garbage=3, deflate=True, **enc_kwargs)
+                with self._reopen_doc_with_auth(tmp_out) as chk_doc:
+                    _ = chk_doc.page_count
+                old_doc = self.doc
+                self.doc = None
+                old_doc.close()
+                os.replace(tmp_out, out_path)
+                self._cleanup_fallback_tmp()
+                self.doc = self._reopen_doc_with_auth(out_path)
+                self.doc_path = out_path
+                self._requires_full_rewrite = False
+            except Exception:
+                if os.path.exists(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except Exception:
+                        pass
+                if self.doc is None:
+                    fallback_src = self._fallback_unsaved_tmp if (self._fallback_unsaved_tmp and os.path.exists(self._fallback_unsaved_tmp)) else self.doc_path
+                    if fallback_src and os.path.exists(fallback_src):
+                        try:
+                            self.doc = self._reopen_doc_with_auth(fallback_src)
+                            if self._active_tab_id and self._active_tab_id in self._tabs:
+                                self._tabs[self._active_tab_id]["doc"] = self.doc
+                        except Exception:
+                            pass
+                raise
             filename = os.path.basename(out_path)
             short_name = filename if len(filename) <= 30 else filename[:27] + "..."
             self.lbl_doc_title.configure(text=short_name)
@@ -1082,6 +1153,7 @@ class ReaderDocumentMixin:
             if self._active_tab_id and self._active_tab_id in self._tabs:
                 self._tabs[self._active_tab_id]["doc_path"] = out_path
                 self._tabs[self._active_tab_id]["doc"] = self.doc
+                self._tabs[self._active_tab_id]["requires_full_rewrite"] = False
                 self._render_tab_bar()
 
         self._sticky_cache.clear()
@@ -1107,12 +1179,8 @@ class ReaderDocumentMixin:
             self.render_view()
             self.status_label.configure(text=f"✓ Asıl PDF üzerine kaydedildi: {os.path.basename(self.doc_path)}")
             return True
-        except PermissionError:
-            messagebox.showerror(
-                "Dosya Kullanımda",
-                "Asıl PDF dosyası şu anda başka bir programda (ör. Chrome veya Adobe Reader) açık olduğu için üzerine yazılamadı.\n"
-                "Lütfen diğer programı kapatıp tekrar Ctrl+S yapın veya 'Farklı Kaydet' kullanın.",
-            )
+        except PermissionError as perr:
+            messagebox.showerror("Dosya Kullanımda", str(perr))
             return False
         except Exception as e:
             messagebox.showerror("Kayıt Hatası", f"PDF kaydedilirken hata oluştu:\n{e}")

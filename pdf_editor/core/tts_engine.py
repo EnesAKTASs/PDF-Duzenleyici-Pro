@@ -842,10 +842,14 @@ class WindowsTTSEngine:
                 return
             if sys.platform != "win32":
                 raise RuntimeError("Windows sesli okuma yalnızca Windows üzerinde kullanılabilir.")
+            sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+            ps_exe = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            if not os.path.isfile(ps_exe):
+                ps_exe = "powershell"
             no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             encoded_cmd = base64.b64encode(_PS_TTS_DAEMON.encode("utf-16-le")).decode("ascii")
             self._proc = subprocess.Popen(
-                ["powershell", "-NoProfile", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded_cmd],
+                [ps_exe, "-NoProfile", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded_cmd],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -1229,6 +1233,13 @@ class WindowsTTSEngine:
 
     def shutdown(self):
         self.stop()
+        play_th = self._play_thread
+        self._play_thread = None
+        if play_th is not None and play_th.is_alive() and play_th is not threading.current_thread():
+            try:
+                play_th.join(timeout=1.2)
+            except Exception:
+                pass
         acquired = self._proc_lock.acquire(timeout=1.5)
         try:
             proc = self._proc

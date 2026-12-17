@@ -255,10 +255,17 @@ class GridArrangeTab:
         self._cancel_hover_timer()
         self._close_preview_popup()
         self.grid_file_path = None
+        self._grid_password = None
         self.pages_data.clear()
         self.initial_pages_state.clear()
         self._thumb_cache.clear()
         self._photo_cache.clear()
+        for btn in (getattr(self, "btn_auto_blank", None), getattr(self, "save_grid_btn", None)):
+            if btn is not None:
+                try:
+                    btn.configure(state="normal")
+                except Exception:
+                    pass
         self.grid_file_label.configure(text="Henüz bir PDF seçilmedi.", text_color=COLORS["text_muted"])
         self._update_selection_counter()
         self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
@@ -324,7 +331,7 @@ class GridArrangeTab:
 
     def load_pdf_from_path(self, path: str, password: str | None = None) -> bool:
         """Verilen PDF dosya yolunu doğrular ve sayfa düzenleme ızgarasında asenkron olarak açar."""
-        if not path or not os.path.isfile(path) or self.is_loading_grid:
+        if not path or not os.path.isfile(path) or self.is_loading_grid or self._is_busy_op:
             return False
         resolved_pw = password
         try:
@@ -364,7 +371,7 @@ class GridArrangeTab:
             return False
 
     def select_grid_file(self):
-        if self.is_loading_grid:
+        if self.is_loading_grid or self._is_busy_op:
             return
         path = filedialog.askopenfilename(title="Düzenlenecek PDF Dosyasını Seçin", filetypes=[("PDF Dosyaları", "*.pdf")], parent=self.window)
         if path:
@@ -428,7 +435,7 @@ class GridArrangeTab:
             return cached
         base_img = self._thumb_cache.get(orig_idx)
         if base_img is None:
-            with pymupdf.open(self.grid_file_path) as doc:
+            with open_pdf_checked(self.grid_file_path, password=self._grid_password) as doc:
                 base_img = render_page_thumbnail_pil(doc[orig_idx], dpi=50, max_size=(160, 160))
             self._thumb_cache[orig_idx] = base_img
         rot_img = base_img.rotate(-rotation, expand=True) if rotation != 0 else base_img
@@ -733,8 +740,21 @@ class GridArrangeTab:
     def _show_big_preview(self, idx: int):
         if idx >= len(self.pages_data) or not self.window.winfo_exists():
             return
+        if not self.grid_file_path or not self.pages_data:
+            return
         p_info = self.pages_data[idx]
         self._close_preview_popup()
+
+        try:
+            with open_pdf_checked(self.grid_file_path, password=self._grid_password) as doc:
+                pix = doc[p_info["orig_idx"]].get_pixmap(dpi=120)
+                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            if p_info["rotation"] != 0:
+                img = img.rotate(-p_info["rotation"], expand=True)
+            img.thumbnail((450, 600))
+            photo = ImageTk.PhotoImage(img)
+        except Exception:
+            return
 
         self.preview_popup = tk.Toplevel(self.window)
         self.preview_popup.title(f"Büyük Önizleme — Sayfa {idx + 1}")
@@ -749,20 +769,9 @@ class GridArrangeTab:
         pop_y = app_y + 60
         self.preview_popup.geometry(f"{pop_w}x{pop_h}+{pop_x}+{pop_y}")
 
-        try:
-            with pymupdf.open(self.grid_file_path) as doc:
-                pix = doc[p_info["orig_idx"]].get_pixmap(dpi=120)
-                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-            if p_info["rotation"] != 0:
-                img = img.rotate(-p_info["rotation"], expand=True)
-            img.thumbnail((450, 600))
-            photo = ImageTk.PhotoImage(img)
-
-            lbl = tk.Label(self.preview_popup, image=photo, bg=COLORS["bg_card"])
-            lbl.image = photo
-            lbl.pack(expand=True, padx=10, pady=10)
-        except Exception:
-            pass
+        lbl = tk.Label(self.preview_popup, image=photo, bg=COLORS["bg_card"])
+        lbl.image = photo
+        lbl.pack(expand=True, padx=10, pady=10)
 
     def _close_preview_popup(self):
         if self.preview_popup is not None:
@@ -782,13 +791,14 @@ class GridArrangeTab:
         self.btn_auto_blank.configure(state="disabled")
         self.set_status("Boş sayfalar arka planda taranıyor...")
         src_path = self.grid_file_path
+        src_pw = self._grid_password
         snapshot_pages = [dict(p) for p in self.pages_data]
         gen = self._grid_load_gen
         self.window.dispatcher.begin_work()
 
         def worker():
             try:
-                blanks = detect_blank_pages(src_path, snapshot_pages)
+                blanks = detect_blank_pages(src_path, snapshot_pages, password=src_pw)
                 self.window.dispatcher.post(self._on_blank_scan_done, gen, blanks, None)
             except Exception as exc:
                 self.window.dispatcher.post(self._on_blank_scan_done, gen, [], str(exc))
@@ -798,9 +808,9 @@ class GridArrangeTab:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_blank_scan_done(self, gen: int, blank_current_indices: list[int], err: str | None):
-        self._is_busy_op = False
         if not self.window.winfo_exists() or gen != self._grid_load_gen:
             return
+        self._is_busy_op = False
         self.btn_auto_blank.configure(state="normal")
         if err:
             self.set_status("Boş sayfa taraması başarısız oldu.")
@@ -855,6 +865,7 @@ class GridArrangeTab:
         src_path = self.grid_file_path
         src_pw = self._grid_password
         snapshot_pages = [dict(p) for p in self.pages_data]
+        gen = self._grid_load_gen
         self._is_busy_op = True
         self.save_grid_btn.configure(state="disabled")
         self.set_status("Yeni PDF oluşturuluyor, lütfen bekleyin...")
@@ -863,18 +874,18 @@ class GridArrangeTab:
         def worker():
             try:
                 save_arranged_pdf(src_path, out_path, snapshot_pages, password=src_pw)
-                self.window.dispatcher.post(self._on_save_arranged_done, True, out_path, snapshot_pages, "")
+                self.window.dispatcher.post(self._on_save_arranged_done, gen, True, out_path, snapshot_pages, "")
             except Exception as exc:
-                self.window.dispatcher.post(self._on_save_arranged_done, False, out_path, snapshot_pages, str(exc))
+                self.window.dispatcher.post(self._on_save_arranged_done, gen, False, out_path, snapshot_pages, str(exc))
             finally:
                 self.window.dispatcher.post(self.window.dispatcher.end_work)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_save_arranged_done(self, ok: bool, out_path: str, saved_snapshot: list[dict], err_msg: str):
-        self._is_busy_op = False
-        if not self.window.winfo_exists():
+    def _on_save_arranged_done(self, gen: int, ok: bool, out_path: str, saved_snapshot: list[dict], err_msg: str):
+        if not self.window.winfo_exists() or gen != self._grid_load_gen:
             return
+        self._is_busy_op = False
         self.save_grid_btn.configure(state="normal")
         if ok:
             self.initial_pages_state = [dict(p) for p in saved_snapshot]

@@ -271,6 +271,12 @@ while ($true) {
 """
 
 
+def _resolve_powershell_exe() -> str:
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    cand = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return cand if os.path.isfile(cand) else "powershell"
+
+
 def _win_no_window_flag() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
@@ -299,10 +305,10 @@ class _WinRtOcrDaemon:
             self._script_path = ps_path
 
             proc = subprocess.Popen(
-                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps_path],
+                [_resolve_powershell_exe(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps_path],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -310,15 +316,31 @@ class _WinRtOcrDaemon:
                 creationflags=_win_no_window_flag(),
             )
             assert proc.stdout is not None
-            ready_line = proc.stdout.readline().strip()
+            import queue as _q
+            ready_q: _q.Queue[str] = _q.Queue(maxsize=1)
+
+            def _read_ready():
+                try:
+                    ready_q.put(proc.stdout.readline().strip())
+                except Exception:
+                    try:
+                        ready_q.put("")
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_read_ready, name="pdfpro-ocr-ready", daemon=True).start()
+            try:
+                ready_line = ready_q.get(timeout=15.0)
+            except _q.Empty:
+                ready_line = "__TIMEOUT__"
             if not ready_line.startswith("READY:"):
-                err_txt = (proc.stderr.read() if proc.stderr else "").strip()
                 try:
                     proc.kill()
                 except Exception:
                     pass
                 self._cleanup_script_unlocked()
-                raise RuntimeError(f"Windows OCR servisi başlatılamadı: {err_txt or ready_line or 'Yanıt yok'}")
+                detail = "Başlatma zaman aşımı (15 sn)" if ready_line == "__TIMEOUT__" else (ready_line or "Yanıt yok")
+                raise RuntimeError(f"Windows OCR servisi başlatılamadı: {detail}")
 
             raw_langs = ready_line[len("READY:") :].strip()
             langs = [x.strip() for x in raw_langs.split(",") if x.strip()] if raw_langs else []

@@ -11,7 +11,10 @@ ve ilgili anotasyon sözlükleri ile `/AP/N` akışlarını) yakalayıp geri yü
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 import pymupdf
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -92,7 +95,24 @@ def capture_page_snapshot(
             try:
                 streams[cx] = doc.xref_stream(cx)
             except Exception:
-                pass
+                _logger.debug("Sayfa content akışı okunamadı (xref=%s)", cx, exc_info=True)
+        # İç içe Form XObject sözlük/akışlarını da yakala (sansür ve sabitleme geri alımı için)
+        if res_kind == "xref":
+            try:
+                fk, fv = doc.xref_get_key(rx, "XObject")
+                xobj_dict_str = fv if fk == "dict" else (doc.xref_object(_parse_xref_ref(fv)) if fk == "xref" and _parse_xref_ref(fv) else "")
+                if xobj_dict_str:
+                    import re as _re
+                    for m_x in _re.finditer(r"(\d+)\s+0\s+R", xobj_dict_str):
+                        xx = int(m_x.group(1))
+                        if xx <= 0 or xx in extra_objs:
+                            continue
+                        sub_k, sub_v = doc.xref_get_key(xx, "Subtype")
+                        if sub_v == "/Form" and doc.xref_is_stream(xx):
+                            extra_objs[xx] = doc.xref_object(xx)
+                            streams[xx] = doc.xref_stream(xx)
+            except Exception:
+                _logger.debug("Form XObject yedeği alınamadı", exc_info=True)
 
     annot_objs: dict[int, str] = {}
     annot_ap_streams: dict[int, tuple[str, bytes]] = {}
@@ -182,26 +202,26 @@ def restore_page_snapshot(
         try:
             doc.update_object(ox, obj_str)
         except Exception:
-            pass
+            _logger.warning("History restore: extra_obj güncellenemedi (xref=%s)", ox, exc_info=True)
 
     for ax, obj_str in snap.annot_objs.items():
         try:
             doc.update_object(ax, obj_str)
         except Exception:
-            pass
+            _logger.warning("History restore: annot_obj güncellenemedi (xref=%s)", ax, exc_info=True)
 
     for ap_x, (ap_obj, ap_bytes) in snap.annot_ap_streams.items():
         try:
             doc.update_object(ap_x, ap_obj)
             doc.update_stream(ap_x, ap_bytes, compress=True)
         except Exception:
-            pass
+            _logger.warning("History restore: AP stream güncellenemedi (xref=%s)", ap_x, exc_info=True)
 
     for cx, decoded in snap.streams.items():
         try:
             doc.update_stream(cx, decoded, compress=True)
         except Exception:
-            pass
+            _logger.warning("History restore: content stream güncellenemedi (xref=%s)", cx, exc_info=True)
 
     doc.update_object(snap.pxref, snap.page_obj)
     pg_reload = doc[snap.page_idx]
@@ -332,12 +352,16 @@ class DocumentCommandHistory:
         if not self._undo_stack:
             return None
         entry = self._undo_stack.pop()
-        self._restore_catalog_acro(doc, entry.catalog_acro_before)
         pages: list[int] = []
-        for snap in entry.before:
-            if 0 <= snap.page_idx < doc.page_count:
-                restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
-                pages.append(snap.page_idx)
+        try:
+            self._restore_catalog_acro(doc, entry.catalog_acro_before)
+            for snap in entry.before:
+                if 0 <= snap.page_idx < doc.page_count:
+                    restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
+                    pages.append(snap.page_idx)
+        except Exception:
+            self._undo_stack.append(entry)
+            raise
         self._redo_stack.append(entry)
         return HistoryApplyResult(
             label=entry.label,
@@ -355,12 +379,16 @@ class DocumentCommandHistory:
         if not self._redo_stack:
             return None
         entry = self._redo_stack.pop()
-        self._restore_catalog_acro(doc, entry.catalog_acro_after)
         pages: list[int] = []
-        for snap in entry.after:
-            if 0 <= snap.page_idx < doc.page_count:
-                restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
-                pages.append(snap.page_idx)
+        try:
+            self._restore_catalog_acro(doc, entry.catalog_acro_after)
+            for snap in entry.after:
+                if 0 <= snap.page_idx < doc.page_count:
+                    restore_page_snapshot(doc, snap, sticky_cache, freetext_meta)
+                    pages.append(snap.page_idx)
+        except Exception:
+            self._redo_stack.append(entry)
+            raise
         self._undo_stack.append(entry)
         return HistoryApplyResult(
             label=entry.label,

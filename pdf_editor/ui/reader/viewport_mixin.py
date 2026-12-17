@@ -598,8 +598,11 @@ class ReaderViewportMixin:
             self._rendered_photos.clear()
             self._rendered_pages.clear()
             self._sel_overlay_photo = None
+            self._sel_overlay_photos.clear()
             self._drawn_sel_sig = None
             self._last_sel_range = None
+            self._last_sel_page_and_range = None
+            self._last_sel_spans.clear()
             self._sel_start_info = None
             self.canvas.delete("all")
 

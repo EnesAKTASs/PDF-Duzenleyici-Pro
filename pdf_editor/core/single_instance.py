@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import secrets
 import socket
@@ -11,6 +12,8 @@ import sys
 import tempfile
 import threading
 from typing import Callable
+
+_logger = logging.getLogger(__name__)
 
 DEFAULT_IPC_DIR = os.path.join(os.path.expanduser("~"), ".pdf_reader_pro")
 DEFAULT_LOCK_PATH = os.path.join(DEFAULT_IPC_DIR, "single_instance.json")
@@ -109,7 +112,10 @@ class SingleInstanceServer:
             return True
         try:
             srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             srv.bind(("127.0.0.1", 0))
             srv.listen(8)
             srv.settimeout(0.5)
@@ -121,6 +127,7 @@ class SingleInstanceServer:
             self._thread.start()
             return True
         except Exception:
+            _logger.exception("SingleInstanceServer başlatılamadı")
             self.stop()
             return False
 
@@ -134,6 +141,7 @@ class SingleInstanceServer:
                 json.dump(payload, f)
             os.replace(tmp_p, self.lock_path)
         except Exception:
+            _logger.warning("IPC kilit dosyası yazılamadı: %s", self.lock_path, exc_info=True)
             try:
                 if os.path.exists(tmp_p):
                     os.remove(tmp_p)
@@ -181,6 +189,13 @@ class SingleInstanceServer:
         if srv is not None:
             try:
                 srv.close()
+            except Exception:
+                pass
+        th = self._thread
+        self._thread = None
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            try:
+                th.join(timeout=0.8)
             except Exception:
                 pass
         # Yalnızca kendi oluşturduğumuz kilit dosyasını temizle

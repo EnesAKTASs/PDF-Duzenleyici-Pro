@@ -1221,6 +1221,7 @@ class ReaderInteractionMixin:
         if cnt > 0:
             after = self._capture_pages_for_history([page_idx], include_contents=True)
             self._cmd_history.record("Kalıcı sansürleme", before, after, clear_text=True)
+            self._requires_full_rewrite = True
             self._commit_page_edit(page_idx, clear_text=True)
             self.set_interaction_mode("select")
             self.status_label.configure(
@@ -1298,6 +1299,7 @@ class ReaderInteractionMixin:
         )
         for p_idx in page_indices:
             self._invalidate_page_cache(p_idx, clear_text=True)
+        self._requires_full_rewrite = True
         self._mark_unsaved(True)
         self.render_view()
         self._refresh_right_panel_tabs()
@@ -1309,6 +1311,7 @@ class ReaderInteractionMixin:
         if self.doc is None:
             return
         cleared = scrub_document_metadata(self.doc)
+        self._requires_full_rewrite = True
         self._mark_unsaved(True)
         msg = f"✓ {cleared} adet gizli belge metadata / XMP alanı temizlendi (Ctrl+S ile kaydedin)." if cleared else "Belgede temizlenecek gizli metadata izi bulunamadı."
         self.status_label.configure(text=msg)

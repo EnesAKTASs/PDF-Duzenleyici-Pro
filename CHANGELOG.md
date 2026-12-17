@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.4.0 — Kapsamlı Güvenlik Sertleştirme, Veri Bütünlüğü, Koordinat/Tarihçe Düzeltmeleri & Kararlılık Paketi (2026-12-17)
+
+- Belge & Kayıt Güvenliği: Sahip parolalı (kısıtlı) PDF şifrelemesinin kayıtta korunması (PDF_ENCRYPT_KEEP), sansür/düzleştirme/metadata temizliğinden sonra artımlı kayıt yerine tam yeniden yazım (secrets purge), atomik Farklı Kaydet ve Windows Single-Instance IPC portu için SO_EXCLUSIVEADDRUSE koruması eklendi.
+- Uzaktan Güncelleme & Kimlik Güvenliği: Zorunlu SHA-256 + GitHub Releases digest doğrulaması, 200 MB/2500 dosya ZIP açma ve indirme sınırı, başarısız güncelleme yedeğini koruma, PowerShell tırnak enjeksiyonu düzeltmesi, 3 başarısız açılışta otomatik gömülü sürüme dönen (overlay_boot_state.json) çökme koruması, Windows DPAPI ile API anahtarı şifrelemesi ve uzak HTTP bağlantı engeli eklendi.
+- 4 Rotasyon / CropBox / Geçmiş & Eşzamanlılık Düzeltmeleri: 90°/270° görsel kaşe/logo yönelimi, kaligrafi CropBox+rotasyon yerleşimi, döndürülmüş sayfada doğrudan metin font/CSS temizliği ve tam-sayfa tablo taraması, Form XObject geri alma, 8+ sayfalı OCR Undo desteği, OCR sekme yarış durumu giderimi, UiDispatcher bütçeli tahliye ile OCR/TTS PowerShell tam-yol + başlangıç zaman aşımı koruması eklendi.
+
 ## v3.3.2 — Tablo → Excel Motoru Derin Hata Giderimi, Rotasyon/CropBox Uyumu & Çevrimdışı OCR İyileştirmesi (2026-12-16)
 
 - Görsel Tablo Çıkarma NameError & UiDispatcher Kilitlenmesi Çözüldü: _shared.py yıldızlı aktarımının (_render_region_for_table_ocr) gizli kalması nedeniyle görsel tabloların hata vermesi ve arka plan analiz işçisinin boşta beklerken (begin_work eksikliği) sonucu arayüze aktaramaması düzeltildi; artık seçim sonrası Tablo Önizleme penceresi 2–3 saniyede güvenilir şekilde açılıyor.

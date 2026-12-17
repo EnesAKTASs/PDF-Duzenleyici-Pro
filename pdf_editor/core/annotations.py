@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 from PIL import Image, ImageDraw, ImageFont
 import pymupdf
 
@@ -472,6 +473,7 @@ def flush_sticky_cache_to_doc(doc: pymupdf.Document, total_pages: int, sticky_ca
 
 def build_freetext_html(raw_text: str, css_font: str, pt_size: int, hex_color: str, bold: bool, italic: bool) -> str:
     """FreeText anotasyonu için biçimlendirilmiş HTML gövdesi üretir."""
+    safe_font = re.sub(r"[^A-Za-z0-9 ,'\-_]", "", str(css_font or "sans-serif")).strip() or "sans-serif"
     escaped = html.escape(raw_text).replace("\n", "<br/>")
     if bold:
         escaped = f"<b>{escaped}</b>"
@@ -479,7 +481,7 @@ def build_freetext_html(raw_text: str, css_font: str, pt_size: int, hex_color: s
         escaped = f"<i>{escaped}</i>"
     return (
         f'<p style="margin:0; padding:2px; line-height:1.25; text-align:left; '
-        f'font-family:{css_font}; font-size:{pt_size}pt; color:{hex_color};">{escaped}</p>'
+        f'font-family:{safe_font}; font-size:{pt_size}pt; color:{hex_color};">{escaped}</p>'
     )
 
 
@@ -496,17 +498,27 @@ def create_sticky_annot_at_pdf_point(
     with mutate_page(doc, page_idx) as page:
         clamped_x = max(4.0, min(disp_x, page.rect.width - 24.0))
         clamped_y = max(4.0, min(disp_y, page.rect.height - 24.0))
+        rot = int(page.rotation or 0) % 360
         unrot_pt = pymupdf.Point(clamped_x, clamped_y) * page.derotation_matrix
         annot = page.add_text_annot(unrot_pt, content, icon="Note")
         annot.set_colors(stroke=theme["rgb"])
         if content:
             annot.set_info(content=content)
-        annot.update()
-        try:
-            cur_r = annot.rect
-            annot.set_rect(pymupdf.Rect(cur_r.x0, cur_r.y0, cur_r.x0 + 21.0, cur_r.y0 + 21.0))
-        except Exception:
-            pass
+        # Döndürülmüş sayfalarda NoRotate simgesinin dik konumu sapmasın diye hedef kutuyu hizala
+        target_disp = pymupdf.Rect(clamped_x, clamped_y, clamped_x + 21.0, clamped_y + 21.0)
+        if rot == 0:
+            annot.update()
+            try:
+                cur_r = annot.rect
+                annot.set_rect(pymupdf.Rect(cur_r.x0, cur_r.y0, cur_r.x0 + 21.0, cur_r.y0 + 21.0))
+            except Exception:
+                pass
+        else:
+            try:
+                annot.set_rect(target_disp * page.derotation_matrix)
+            except Exception:
+                pass
+            annot.update()
         apply_modern_sticky_appearance(doc, annot, theme["rgb"])
         new_xref = annot.xref
         del annot
@@ -539,7 +551,9 @@ def _build_calligraphy_stream(
     """45° eğik uçlu kaligrafi darbesi için PDF Form XObject akışı oluşturur."""
     ux = half_w * 0.70710678
     uy = -half_w * 0.70710678
-    to_pdf = page.derotation_matrix * (~page.transformation_matrix)
+    # CropBox != MediaBox ve döndürülmüş sayfalarda page.transformation_matrix ofseti sıfırlayabildiği için açık CropBox/MediaBox Y-flip matrisi kullan
+    inv_page_mat = pymupdf.Matrix(1.0, 0.0, 0.0, -1.0, page.cropbox.x0, page.mediabox.y1 - page.cropbox.y0)
+    to_pdf = page.derotation_matrix * inv_page_mat
     r, g, b = rgb
     cmds = [f"{r:.4f} {g:.4f} {b:.4f} rg", f"{r:.4f} {g:.4f} {b:.4f} RG", "0.4 w", "1 j"]
     all_pdf_pts: list[pymupdf.Point] = []
@@ -1005,6 +1019,10 @@ def resize_annot_to_canvas_rect(
 
         disp_rect = pymupdf.Rect(dx0, dy0, dx1, dy1)
         unrot_rect = disp_rect * page.derotation_matrix
+        if annot_type == pymupdf.PDF_ANNOT_TEXT and int(page.rotation or 0) % 360 != 0:
+            # NoRotate metin notunda döndürülmüş sayfa üzerinde 21x21 boyutunu koru
+            sq_disp = pymupdf.Rect(dx0, dy0, dx0 + min(w_pt, 21.0), dy0 + min(h_pt, 21.0))
+            unrot_rect = sq_disp * page.derotation_matrix
         annot.set_rect(unrot_rect)
         # PDF_ANNOT_STAMP kendi özel şeffaf resim/damga AP/N akışını koruduğu için update() çağrılmaz
         if annot_type != pymupdf.PDF_ANNOT_STAMP:
@@ -1188,9 +1206,9 @@ def create_image_stamp_annot(
         bh = max(1.0, float(unrot_rect.height))
         cm_mat = {
             0: f"{bw:.4f} 0 0 {bh:.4f} 0 0 cm",
-            90: f"0 {-bh:.4f} {bw:.4f} 0 0 {bh:.4f} cm",
+            90: f"0 {bh:.4f} {-bw:.4f} 0 {bw:.4f} 0 cm",
             180: f"{-bw:.4f} 0 0 {-bh:.4f} {bw:.4f} {bh:.4f} cm",
-            270: f"0 {bh:.4f} {-bw:.4f} 0 {bw:.4f} 0 cm",
+            270: f"0 {-bh:.4f} {bw:.4f} 0 0 {bh:.4f} cm",
         }.get(rot, f"{bw:.4f} 0 0 {bh:.4f} 0 0 cm")
 
         ap_x = doc.get_new_xref()
@@ -1341,7 +1359,7 @@ def inspect_inline_text_style(page: pymupdf.Page, raw_line_rects: list[tuple[flo
             continue
         for ln in blk.get("lines", ()):
             for sp in ln.get("spans", ()):
-                sb = pymupdf.Rect(sp["bbox"])
+                sb = pymupdf.Rect(sp["bbox"]) * rot_mat
                 inter = sb & u_rect
                 if not inter.is_empty:
                     area = inter.width * inter.height
@@ -1353,34 +1371,47 @@ def inspect_inline_text_style(page: pymupdf.Page, raw_line_rects: list[tuple[flo
                     if vert_ov > min(sb.height, u_rect.height) * 0.45:
                         sp_chars = sp.get("chars") or ()
                         if sp_chars:
+                            disp_chars = []
+                            for ch in sp_chars:
+                                cb = ch.get("bbox")
+                                if not cb:
+                                    continue
+                                cr = pymupdf.Rect(cb) * rot_mat
+                                co = ch.get("origin")
+                                co_disp = tuple(pymupdf.Point(co) * rot_mat) if co else (cr.x0, sb.y1 - 2.0)
+                                disp_chars.append((ch, cr, co_disp))
                             trail_chars = [
-                                ch for ch in sp_chars
-                                if ((ch["bbox"][0] + ch["bbox"][2]) * 0.5) >= (u_rect.x1 - 0.5)
+                                item for item in disp_chars
+                                if ((item[1].x0 + item[1].x1) * 0.5) >= (u_rect.x1 - 0.5)
                             ]
                             first_non_ws = next(
-                                (idx for idx, ch in enumerate(trail_chars) if not str(ch.get("c", "")).isspace()),
+                                (idx for idx, item in enumerate(trail_chars) if not str(item[0].get("c", "")).isspace()),
                                 None,
                             )
                             if first_non_ws is not None:
-                                t_chars = trail_chars[first_non_ws:]
-                                t_text = "".join(str(c.get("c", "")) for c in t_chars).rstrip()
+                                t_items = trail_chars[first_non_ws:]
+                                t_text = "".join(str(item[0].get("c", "")) for item in t_items).rstrip()
                                 if t_text:
                                     same_line_trailing.append({
                                         "text": t_text,
                                         "bbox": (
-                                            min(c["bbox"][0] for c in t_chars),
-                                            min(c["bbox"][1] for c in t_chars),
-                                            max(c["bbox"][2] for c in t_chars),
-                                            max(c["bbox"][3] for c in t_chars),
+                                            min(item[1].x0 for item in t_items),
+                                            min(item[1].y0 for item in t_items),
+                                            max(item[1].x1 for item in t_items),
+                                            max(item[1].y1 for item in t_items),
                                         ),
-                                        "origin": tuple(t_chars[0].get("origin") or (t_chars[0]["bbox"][0], sb.y1 - 2.0)),
+                                        "origin": t_items[0][2],
                                         "size": sp.get("size"),
                                         "color": sp.get("color"),
                                         "flags": sp.get("flags"),
                                         "font": sp.get("font"),
                                     })
                         elif sb.x0 >= u_rect.x1 - 1.5 and str(sp.get("text", "")).strip():
-                            same_line_trailing.append(sp)
+                            sp_copy = dict(sp)
+                            sp_copy["bbox"] = (sb.x0, sb.y0, sb.x1, sb.y1)
+                            if sp.get("origin"):
+                                sp_copy["origin"] = tuple(pymupdf.Point(sp["origin"]) * rot_mat)
+                            same_line_trailing.append(sp_copy)
 
     if best_span is not None:
         fs = float(best_span.get("size") or 11.0)
@@ -1392,7 +1423,11 @@ def inspect_inline_text_style(page: pymupdf.Page, raw_line_rects: list[tuple[flo
         is_bold = bool(flags & 16) or ("bold" in fname_l) or ("black" in fname_l)
         is_italic = bool(flags & 2) or ("italic" in fname_l) or ("oblique" in fname_l)
         font_family = resolve_inline_font_family(raw_font, flags)
-        baseline_y = float((best_span.get("origin") or (u_rect.x0, u_rect.y1 - 2.0))[1])
+        orig_raw = best_span.get("origin")
+        if orig_raw:
+            baseline_y = float((pymupdf.Point(orig_raw) * rot_mat).y)
+        else:
+            baseline_y = u_rect.y1 - 2.0
     else:
         fs = max(8.0, round(disp_rects[0].height * 0.78, 1))
         c_hex = "#1E1E1E"

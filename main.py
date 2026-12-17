@@ -8,7 +8,7 @@ import shutil
 import sys
 
 # Bu sabitler PyInstaller ile EXE derlendiği andaki gömülü çekirdek sürümü temsil eder.
-_BUILTIN_VERSION = "2.3.0"
+_BUILTIN_VERSION = "3.4.0"
 _BUILTIN_RUNTIME = "2.2.0"
 
 os.environ["PDFPRO_BUILTIN_VERSION"] = _BUILTIN_VERSION
@@ -83,6 +83,48 @@ def _try_activate_remote_overlay() -> _OverlayPackageFinder | None:
             return None
     except Exception:
         return None
+
+    update_root = os.path.dirname(overlay_dir)
+    boot_state_path = os.path.join(update_root, "overlay_boot_state.json")
+    pending_boots = 0
+    try:
+        if os.path.isfile(boot_state_path):
+            with open(boot_state_path, "r", encoding="utf-8") as bf:
+                st = json.load(bf)
+            if isinstance(st, dict) and str(st.get("version") or "") == ov_ver:
+                if not bool(st.get("healthy", False)):
+                    pending_boots = int(st.get("pending_boots", 0) or 0)
+    except Exception:
+        pending_boots = 0
+
+    if pending_boots >= 3:
+        import shutil as _shutil
+
+        rollback_dir = os.path.join(update_root, "app_update_rollback")
+        _shutil.rmtree(rollback_dir, ignore_errors=True)
+        try:
+            os.replace(overlay_dir, rollback_dir)
+        except Exception:
+            _shutil.rmtree(overlay_dir, ignore_errors=True)
+        try:
+            if os.path.isfile(boot_state_path):
+                os.remove(boot_state_path)
+        except Exception:
+            pass
+        try:
+            with open(os.path.join(update_root, "overlay_error.log"), "a", encoding="utf-8") as lf:
+                lf.write(f"[BOOT-GUARD] v{ov_ver} art arda {pending_boots} kez açılışı tamamlayamadığı için gömülü sürüme geri alındı.\n")
+        except Exception:
+            pass
+        return None
+
+    try:
+        tmp_st = f"{boot_state_path}.tmp.{os.getpid()}"
+        with open(tmp_st, "w", encoding="utf-8") as bf:
+            json.dump({"version": ov_ver, "pending_boots": pending_boots + 1, "healthy": False}, bf)
+        os.replace(tmp_st, boot_state_path)
+    except Exception:
+        pass
 
     finder = _OverlayPackageFinder(overlay_dir)
     sys.meta_path.insert(0, finder)

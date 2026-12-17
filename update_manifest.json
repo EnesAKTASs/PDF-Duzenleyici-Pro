@@ -1,12 +1,22 @@
 {
-  "version": "3.3.2",
+  "version": "3.4.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-16 20:22 UTC",
-  "notes": "Tablo -> Excel görsel kırpım NameError ve UiDispatcher boşta kilitlenme hatası giderildi; döndürülmüş (0/90/180/270) ve CropBox sayfalarda display-uzayı tablo çıkarımı, güncel Gemini 3.8 AI Vision ve koyu başlıklı çevrimdışı Piksel-OCR eklendi",
+  "published_at": "2026-12-17 19:56 UTC",
+  "notes": "Kapsamlı güvenlik sertleştirme (DPAPI API anahtarı şifreleme, zorunlu SHA-256 & ZIP sınırları, 3-açılışta otomatik kurtarma), sahip-parolalı PDF şifre koruma, sansür/metadata tam yeniden yazım, atomik Farklı Kaydet, 4 rotasyon/CropBox/Form XObject ve 8+ sayfa OCR Undo düzeltmeleri.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "5845e49e5c6fc4f53bfefa42b2017faf38decb913a5f3191b7554ce2080a0834",
-  "patch_size": 416977,
+  "patch_sha256": "8b1d83c1abae0fd11f1b2d8d9572da5d575a7380763fc41914e7fd01a142ebf9",
+  "patch_size": 423387,
   "release_history": [
+    {
+      "version": "3.4.0",
+      "date": "2026-12-17",
+      "title": "Kapsamlı Güvenlik Sertleştirme, Veri Bütünlüğü, Koordinat/Tarihçe Düzeltmeleri & Kararlılık Paketi",
+      "highlights": [
+        "Belge & Kayıt Güvenliği: Sahip parolalı (kısıtlı) PDF şifrelemesinin kayıtta korunması (PDF_ENCRYPT_KEEP), sansür/düzleştirme/metadata temizliğinden sonra artımlı kayıt yerine tam yeniden yazım (secrets purge), atomik Farklı Kaydet ve Windows Single-Instance IPC portu için SO_EXCLUSIVEADDRUSE koruması eklendi.",
+        "Uzaktan Güncelleme & Kimlik Güvenliği: Zorunlu SHA-256 + GitHub Releases digest doğrulaması, 200 MB/2500 dosya ZIP açma ve indirme sınırı, başarısız güncelleme yedeğini koruma, PowerShell tırnak enjeksiyonu düzeltmesi, 3 başarısız açılışta otomatik gömülü sürüme dönen (overlay_boot_state.json) çökme koruması, Windows DPAPI ile API anahtarı şifrelemesi ve uzak HTTP bağlantı engeli eklendi.",
+        "4 Rotasyon / CropBox / Geçmiş & Eşzamanlılık Düzeltmeleri: 90°/270° görsel kaşe/logo yönelimi, kaligrafi CropBox+rotasyon yerleşimi, döndürülmüş sayfada doğrudan metin font/CSS temizliği ve tam-sayfa tablo taraması, Form XObject geri alma, 8+ sayfalı OCR Undo desteği, OCR sekme yarış durumu giderimi, UiDispatcher bütçeli tahliye ile OCR/TTS PowerShell tam-yol + başlangıç zaman aşımı koruması eklendi."
+      ]
+    },
     {
       "version": "3.3.2",
       "date": "2026-12-16",
@@ -145,6 +155,6 @@
     }
   ],
   "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
-  "installer_sha256": "b3a880c3ae7be915847b159818aa8d56812ca1b1624bec080126198430a5236c",
-  "installer_size": 77238272
+  "installer_sha256": "b88af7777ad24df8522407750c849984f5ad7ba39b7c2d432aac5ad0b904a5a7",
+  "installer_size": 77848576
 }

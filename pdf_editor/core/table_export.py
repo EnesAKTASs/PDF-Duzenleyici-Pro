@@ -967,7 +967,7 @@ def extract_tables_from_page(
 
     extracted: list[dict] = []
     is_rot = int(getattr(page, "rotation", 0) or 0) % 360 != 0
-    disp_words = _extract_display_words(page, clip_r) if clip_r is not None else []
+    disp_words = _extract_display_words(page, clip_r) if (clip_r is not None or is_rot) else []
     clip_word_count = len(disp_words)
     use_lines, x_edges, y_edges = _extract_display_drawings_grid(page, clip_r)
 

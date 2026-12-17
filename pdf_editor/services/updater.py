@@ -34,6 +34,63 @@ from pdf_editor.services.translator import DEFAULT_CONFIG_DIR
 
 UPDATER_USER_AGENT = f"PDFDuzenleyiciPro-Updater/{APP_VERSION}"
 _GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+MAX_PATCH_DOWNLOAD_BYTES = 80 * 1024 * 1024
+MAX_INSTALLER_DOWNLOAD_BYTES = 250 * 1024 * 1024
+MAX_PATCH_UNZIP_BYTES = 200 * 1024 * 1024
+MAX_PATCH_FILES = 2500
+
+
+def _is_valid_sha256_hex(val: str) -> bool:
+    return bool(_SHA256_HEX_RE.match((val or "").strip()))
+
+
+def _ps_single_quote(val: str) -> str:
+    """PowerShell tek tırnaklı string sabiti için güvenli kaçış uygular."""
+    return str(val or "").replace("'", "''")
+
+
+def _resolve_powershell_exe() -> str:
+    """Sabit Windows sistem PowerShell yürütülebilir yolunu döndürür."""
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    cand = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    if os.path.isfile(cand):
+        return cand
+    return "powershell.exe"
+
+
+def _clear_overlay_boot_state(update_root: str | None = None) -> None:
+    root = update_root or get_app_update_root()
+    st_path = os.path.join(root, "overlay_boot_state.json")
+    try:
+        if os.path.isfile(st_path):
+            os.remove(st_path)
+    except Exception:
+        pass
+
+
+def mark_overlay_boot_healthy() -> None:
+    """Aktif uzaktan güncelleme katmanının açılışı sorunsuz tamamladığını işaretler."""
+    if not get_active_overlay_dir():
+        return
+    st_path = os.path.join(get_app_update_root(), "overlay_boot_state.json")
+    if not os.path.isfile(st_path):
+        return
+    try:
+        with open(st_path, "r", encoding="utf-8") as f:
+            st = json.load(f)
+        if not isinstance(st, dict):
+            return
+        if bool(st.get("healthy", False)) and int(st.get("pending_boots", 0) or 0) == 0:
+            return
+        st["pending_boots"] = 0
+        st["healthy"] = True
+        tmp = f"{st_path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(tmp, st_path)
+    except Exception:
+        pass
 
 
 @dataclass
@@ -521,6 +578,12 @@ class RemoteUpdaterService:
         patch_asset = next((a for a in assets if str(a.get("name", "")).lower().endswith(".zip")), None)
         exe_asset = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")), None)
 
+        def _asset_sha(asset: dict) -> str:
+            dg = str(asset.get("digest") or "").strip().lower()
+            if dg.startswith("sha256:"):
+                dg = dg[len("sha256:") :].strip()
+            return dg if _is_valid_sha256_hex(dg) else ""
+
         if patch_asset:
             return UpdateCheckResult(
                 has_update=True,
@@ -528,6 +591,7 @@ class RemoteUpdaterService:
                 remote_version=rem_ver,
                 delivery_kind="patch_zip",
                 download_url=str(patch_asset["browser_download_url"]),
+                sha256=_asset_sha(patch_asset),
                 size_bytes=int(patch_asset.get("size") or 0),
                 release_notes=notes,
                 published_at=pub_at,
@@ -542,6 +606,7 @@ class RemoteUpdaterService:
                 remote_version=rem_ver,
                 delivery_kind="installer_exe",
                 download_url=str(exe_asset["browser_download_url"]),
+                sha256=_asset_sha(exe_asset),
                 size_bytes=int(exe_asset.get("size") or 0),
                 release_notes=notes,
                 published_at=pub_at,
@@ -609,6 +674,7 @@ class RemoteUpdaterService:
         src: str,
         dest_path: str,
         expected_size: int = 0,
+        max_bytes: int = MAX_INSTALLER_DOWNLOAD_BYTES,
         progress_cb: Callable[[float, str], None] | None = None,
         cancel_event: threading.Event | None = None,
     ):
@@ -620,6 +686,8 @@ class RemoteUpdaterService:
         if not target.startswith(("http://", "https://")):
             if not os.path.isfile(target):
                 raise FileNotFoundError(f"Güncelleme paketi bulunamadı: {target}")
+            if max_bytes > 0 and os.path.getsize(target) > max_bytes:
+                raise RuntimeError("Güvenlik hatası: Yerel güncelleme dosyası izin verilen boyut sınırını aşıyor.")
             shutil.copy2(target, dest_path)
             if progress_cb is not None:
                 progress_cb(0.75, "Güncelleme paketi kopyalandı...")
@@ -631,6 +699,8 @@ class RemoteUpdaterService:
         )
         with urllib.request.urlopen(req, timeout=30.0) as resp, open(dest_path, "wb") as out_f:
             total = int(resp.headers.get("Content-Length") or expected_size or 0)
+            if max_bytes > 0 and total > max_bytes:
+                raise RuntimeError("Güvenlik hatası: Güncelleme dosyası izin verilen maksimum indirme boyutunu aşıyor.")
             downloaded = 0
             last_report = 0.0
             while True:
@@ -639,8 +709,10 @@ class RemoteUpdaterService:
                 chunk = resp.read(65536)
                 if not chunk:
                     break
-                out_f.write(chunk)
                 downloaded += len(chunk)
+                if max_bytes > 0 and downloaded > max_bytes:
+                    raise RuntimeError("Güvenlik hatası: İndirilen veri izin verilen boyut sınırını aştı.")
+                out_f.write(chunk)
                 now = time.monotonic()
                 if progress_cb is not None and (now - last_report >= 0.06 or (total and downloaded >= total)):
                     last_report = now
@@ -690,6 +762,11 @@ class RemoteUpdaterService:
         os.makedirs(staging_dir, exist_ok=True)
 
         with tempfile.TemporaryDirectory() as tmp:
+            if not _is_valid_sha256_hex(info.sha256):
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                raise RuntimeError(
+                    "Güvenlik hatası: Güncelleme paketinin SHA-256 doğrulama imzası eksik veya geçersiz."
+                )
             zip_path = os.path.join(tmp, "update_pkg.zip")
             if progress_cb is not None:
                 progress_cb(0.05, f"v{info.remote_version} güncelleme paketi indiriliyor...")
@@ -697,17 +774,17 @@ class RemoteUpdaterService:
                 info.download_url,
                 zip_path,
                 expected_size=info.size_bytes,
+                max_bytes=MAX_PATCH_DOWNLOAD_BYTES,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
             )
 
-            if info.sha256:
-                actual_sha = _compute_file_sha256(zip_path)
-                if actual_sha.lower() != info.sha256.lower():
-                    shutil.rmtree(staging_dir, ignore_errors=True)
-                    raise RuntimeError(
-                        "İndirilen güncelleme paketinin bütünlük doğrulaması (SHA-256) başarısız oldu!"
-                    )
+            actual_sha = _compute_file_sha256(zip_path)
+            if actual_sha.lower() != info.sha256.lower():
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                raise RuntimeError(
+                    "İndirilen güncelleme paketinin bütünlük doğrulaması (SHA-256) başarısız oldu!"
+                )
 
             if progress_cb is not None:
                 progress_cb(0.84, "Paket doğrulanıyor ve çıkartılıyor...")
@@ -729,10 +806,16 @@ class RemoteUpdaterService:
 
                 extracted_py_files: list[str] = []
                 abs_staging = os.path.abspath(staging_dir)
+                total_uncompressed = 0
+                file_count = 0
                 for member in zf.infolist():
                     norm_name = member.filename.replace("\\", "/")
                     if norm_name.endswith("/") or not norm_name.startswith(prefix + "pdf_editor/"):
                         continue
+                    file_count += 1
+                    if file_count > MAX_PATCH_FILES:
+                        shutil.rmtree(staging_dir, ignore_errors=True)
+                        raise RuntimeError("Güvenlik hatası: Arşiv dosya sayısı üst sınırını aşıyor.")
                     rel_target = norm_name[len(prefix) :]
                     dest_file = os.path.abspath(os.path.join(staging_dir, rel_target))
                     if os.path.commonpath([abs_staging, dest_file]) != abs_staging:
@@ -740,7 +823,17 @@ class RemoteUpdaterService:
                         raise RuntimeError("Güvenlik hatası: Arşivde geçersiz dosya yolu tespit edildi.")
                     os.makedirs(os.path.dirname(dest_file), exist_ok=True)
                     with zf.open(member, "r") as src_f, open(dest_file, "wb") as dst_f:
-                        shutil.copyfileobj(src_f, dst_f)
+                        while True:
+                            chunk = src_f.read(65536)
+                            if not chunk:
+                                break
+                            total_uncompressed += len(chunk)
+                            if total_uncompressed > MAX_PATCH_UNZIP_BYTES:
+                                shutil.rmtree(staging_dir, ignore_errors=True)
+                                raise RuntimeError(
+                                    "Güvenlik hatası: Açılmış güncelleme paketi boyut sınırını (200 MB) aşıyor."
+                                )
+                            dst_f.write(chunk)
                     if dest_file.endswith(".py"):
                         extracted_py_files.append(dest_file)
 
@@ -780,8 +873,9 @@ class RemoteUpdaterService:
                 except Exception:
                     pass
             raise
-        finally:
-            shutil.rmtree(backup_dir, ignore_errors=True)
+        _clear_overlay_boot_state(update_root)
+        # Yedek klasörünü yalnızca yeni katman başarıyla devralındıktan sonra temizle
+        shutil.rmtree(backup_dir, ignore_errors=True)
 
         if progress_cb is not None:
             progress_cb(1.0, f"✓ v{info.remote_version} güncellemesi hazır!")
@@ -793,33 +887,35 @@ class RemoteUpdaterService:
         progress_cb: Callable[[float, str], None] | None,
         cancel_event: threading.Event | None,
     ) -> tuple[str, str]:
-        out_exe = os.path.join(tempfile.gettempdir(), f"PDF_Duzenleyici_Pro_Update_{info.remote_version}.exe")
+        if not _is_valid_sha256_hex(info.sha256):
+            raise RuntimeError(
+                "Güvenlik hatası: Kurulum dosyasının SHA-256 doğrulama imzası eksik veya geçersiz."
+            )
+        dl_dir = tempfile.mkdtemp(prefix="pdfpro_setup_")
+        safe_ver = re.sub(r"[^0-9A-Za-z_.-]", "_", info.remote_version or "latest")
+        out_exe = os.path.join(dl_dir, f"PDF_Duzenleyici_Pro_Update_{safe_ver}.exe")
         if progress_cb is not None:
             progress_cb(0.04, f"v{info.remote_version} kurulum paketi indiriliyor...")
-        self._download_to_file(
-            info.download_url,
-            out_exe,
-            expected_size=info.size_bytes,
-            progress_cb=progress_cb,
-            cancel_event=cancel_event,
-        )
-        with open(out_exe, "rb") as f:
-            magic = f.read(2)
-        if magic != b"MZ":
-            try:
-                os.remove(out_exe)
-            except Exception:
-                pass
-            raise RuntimeError("İndirilen dosya geçerli bir Windows kurulum (.exe) dosyası değil.")
+        try:
+            self._download_to_file(
+                info.download_url,
+                out_exe,
+                expected_size=info.size_bytes,
+                max_bytes=MAX_INSTALLER_DOWNLOAD_BYTES,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            with open(out_exe, "rb") as f:
+                magic = f.read(2)
+            if magic != b"MZ":
+                raise RuntimeError("İndirilen dosya geçerli bir Windows kurulum (.exe) dosyası değil.")
 
-        if info.sha256:
             actual_sha = _compute_file_sha256(out_exe)
             if actual_sha.lower() != info.sha256.lower():
-                try:
-                    os.remove(out_exe)
-                except Exception:
-                    pass
                 raise RuntimeError("İndirilen kurulum EXE dosyasının SHA-256 doğrulaması başarısız oldu!")
+        except Exception:
+            shutil.rmtree(dl_dir, ignore_errors=True)
+            raise
 
         if progress_cb is not None:
             progress_cb(1.0, f"✓ v{info.remote_version} kurulum paketi hazır!")
@@ -854,26 +950,37 @@ def launch_restart_or_installer(
             "PDF Duzenleyici Pro",
             "PDF Duzenleyici Pro.exe",
         )
-        ps_helper = os.path.join(tempfile.gettempdir(), f"pdfpro_run_setup_{pid}.ps1")
-        pdf_arg = f'"{reopen_pdf_path}"' if reopen_pdf_path and os.path.isfile(reopen_pdf_path) else ""
-        overlay_dir = os.path.join(get_app_update_root(), "app_update")
+        ps_dir = tempfile.mkdtemp(prefix="pdfpro_ps_")
+        ps_helper = os.path.join(ps_dir, f"run_setup_{pid}.ps1")
+        q_overlay = _ps_single_quote(os.path.join(get_app_update_root(), "app_update"))
+        q_target = _ps_single_quote(target_path)
+        q_install = _ps_single_quote(install_exe)
+        q_setup_dir = _ps_single_quote(os.path.dirname(target_path)) if "pdfpro_setup_" in os.path.basename(os.path.dirname(target_path)) else ""
+        has_pdf = bool(reopen_pdf_path and os.path.isfile(reopen_pdf_path))
+        q_pdf_arg = _ps_single_quote(f'"{reopen_pdf_path}"') if has_pdf else ""
         script = (
             f"try {{ Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue }} catch {{}}\n"
             f"Start-Sleep -Milliseconds 350\n"
-            f"if (Test-Path -LiteralPath '{overlay_dir}') {{ Remove-Item -LiteralPath '{overlay_dir}' -Recurse -Force -ErrorAction SilentlyContinue }}\n"
-            f"Start-Process -FilePath '{target_path}' -ArgumentList '/Q','/C:\"wscript.exe kur_gizli.vbs -Silent\"' -Wait\n"
-            f"if (Test-Path -LiteralPath '{install_exe}') {{\n"
+            f"if (Test-Path -LiteralPath '{q_overlay}') {{ Remove-Item -LiteralPath '{q_overlay}' -Recurse -Force -ErrorAction SilentlyContinue }}\n"
+            f"Start-Process -FilePath '{q_target}' -ArgumentList '/Q','/C:\"wscript.exe kur_gizli.vbs -Silent\"' -Wait\n"
             + (
-                f"    Start-Process -FilePath '{install_exe}' -ArgumentList '{pdf_arg}'\n"
-                if pdf_arg
-                else f"    Start-Process -FilePath '{install_exe}'\n"
+                f"if (Test-Path -LiteralPath '{q_setup_dir}') {{ Remove-Item -LiteralPath '{q_setup_dir}' -Recurse -Force -ErrorAction SilentlyContinue }}\n"
+                if q_setup_dir
+                else ""
+            )
+            + f"if (Test-Path -LiteralPath '{q_install}') {{\n"
+            + (
+                f"    Start-Process -FilePath '{q_install}' -ArgumentList '{q_pdf_arg}'\n"
+                if q_pdf_arg
+                else f"    Start-Process -FilePath '{q_install}'\n"
             )
             + "}\n"
+            + f"Remove-Item -LiteralPath '{_ps_single_quote(ps_dir)}' -Recurse -Force -ErrorAction SilentlyContinue\n"
         )
         with open(ps_helper, "w", encoding="utf-8-sig") as f:
             f.write(script)
         subprocess.Popen(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps_helper],
+            [_resolve_powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps_helper],
             creationflags=no_win,
         )
         return

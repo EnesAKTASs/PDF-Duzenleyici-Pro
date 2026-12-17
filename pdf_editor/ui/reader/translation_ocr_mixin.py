@@ -8,6 +8,14 @@ class ReaderTranslationOcrMixin:
 
     # ======================== 11b. HİBRİT YAPAY ZEKÂ BAĞLAMLI ÇEVİRİ ========================
     def open_translation_settings(self):
+        if getattr(self.translation_config, "last_load_warning", None):
+            warn_msg = self.translation_config.last_load_warning
+            self.translation_config.last_load_warning = None
+            try:
+                self.status_label.configure(text=f"⚠ {warn_msg}")
+            except Exception:
+                pass
+            messagebox.showwarning("Çeviri Ayarları Uyarısı", warn_msg)
         if self._trans_dialog is not None and self._trans_dialog.winfo_exists():
             self._trans_dialog.lift()
             self._trans_dialog.focus()
@@ -830,10 +838,9 @@ class ReaderTranslationOcrMixin:
         txt_target: str | None,
         silent_dialog: bool = False,
     ):
-        self._ocr_cancel_event = None
         if gen != self._ocr_gen or self.doc is None or tab_id != self._active_tab_id:
-            self._ocr_running = False
             return
+        self._ocr_cancel_event = None
 
         if export_txt and txt_target:
             self._ocr_running = False
@@ -851,15 +858,13 @@ class ReaderTranslationOcrMixin:
                 messagebox.showinfo("OCR Tamamlandı", f"{w_cnt} kelime metne dönüştürüldü ve kaydedildi:\n{txt_target}")
             return
 
+        target_idxs = [p_i for p_i, d in page_results if d.get("lines")]
+        before_ocr = self._capture_pages_for_history(target_idxs, include_contents=True)
+
         # Küçük sayfa gruplarını anında uygula; çok sayfalı kitaplarda arayüzü hiç dondurmadan dilimli uygula
         if len(page_results) <= 8:
-            target_idxs = [p_i for p_i, d in page_results if d.get("lines")]
-            before_ocr = self._capture_pages_for_history(target_idxs, include_contents=True)
             upd_pages, w_cnt = apply_ocr_results_to_pdf_doc(self.doc, page_results)
-            if w_cnt > 0 and before_ocr:
-                after_ocr = self._capture_pages_for_history(target_idxs, include_contents=True)
-                self._cmd_history.record(f"OCR ({upd_pages} sayfa)", before_ocr, after_ocr, clear_text=True)
-            self._finish_reader_ocr_injection(page_results, upd_pages, w_cnt)
+            self._finish_reader_ocr_injection(page_results, upd_pages, w_cnt, before_ocr=before_ocr, target_idxs=target_idxs)
             return
 
         state = {"pos": 0, "upd": 0, "words": 0}
@@ -869,7 +874,6 @@ class ReaderTranslationOcrMixin:
         def _apply_slice():
             self._ocr_apply_job = None
             if gen != self._ocr_gen or self.doc is None or tab_id != self._active_tab_id:
-                self._ocr_running = False
                 return
             s = state["pos"]
             chunk = page_results[s : s + slice_size]
@@ -883,7 +887,9 @@ class ReaderTranslationOcrMixin:
                 )
                 self._ocr_apply_job = self.after(6, _apply_slice)
             else:
-                self._finish_reader_ocr_injection(page_results, state["upd"], state["words"])
+                self._finish_reader_ocr_injection(
+                    page_results, state["upd"], state["words"], before_ocr=before_ocr, target_idxs=target_idxs
+                )
 
         _apply_slice()
 
@@ -892,9 +898,15 @@ class ReaderTranslationOcrMixin:
         page_results: list[tuple[int, dict]],
         upd_pages: int,
         w_cnt: int,
+        *,
+        before_ocr=None,
+        target_idxs: list[int] | None = None,
     ):
         self._ocr_running = False
         if w_cnt > 0:
+            if before_ocr and target_idxs:
+                after_ocr = self._capture_pages_for_history(target_idxs, include_contents=True)
+                self._cmd_history.record(f"OCR ({upd_pages} sayfa)", before_ocr, after_ocr, clear_text=True)
             for p_idx, ocr_d in page_results:
                 if ocr_d.get("lines"):
                     self._invalidate_page_cache(p_idx, clear_text=True)
@@ -907,10 +919,10 @@ class ReaderTranslationOcrMixin:
             self.status_label.configure(text="Windows OCR taraması tamamlandı ancak sayfada tanınabilir metin bulunamadı.")
 
     def _on_reader_ocr_error(self, gen: int, err_msg: str, silent_dialog: bool = False):
-        self._ocr_running = False
-        self._ocr_cancel_event = None
         if gen != self._ocr_gen:
             return
+        self._ocr_running = False
+        self._ocr_cancel_event = None
         self.status_label.configure(text="Windows OCR işlemi tamamlanamadı.")
         if not silent_dialog:
             messagebox.showerror("OCR Hatası", f"Windows yerleşik OCR çalıştırılamadı:\n{err_msg}")

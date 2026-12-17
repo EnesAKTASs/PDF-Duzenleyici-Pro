@@ -144,6 +144,7 @@ class SumatraPDFReaderApp(
         self._active_left_thumb_idx: int | None = None
         self._toc_gen: int = 0
         self._fallback_unsaved_tmp: str | None = None
+        self._requires_full_rewrite: bool = False
         self._session_save_job: str | None = None
         self._single_instance_server: SingleInstanceServer | None = None
         self._ui_dispatcher = UiDispatcher(self)
@@ -262,6 +263,7 @@ class SumatraPDFReaderApp(
         if sys.platform == "win32":
             self._startup_jobs.append(self.after(200, self._setup_windows_drag_drop))
             self._startup_jobs.append(self.after(750, prewarm_ocr_daemon))
+        self._startup_jobs.append(self.after(400, self._mark_overlay_boot_healthy))
         self._startup_jobs.append(self.after(2200, self._silent_check_updates_on_startup))
         if initial_pdf and os.path.isfile(initial_pdf):
             self._startup_jobs.append(self.after(70, lambda p=initial_pdf: self.load_pdf(p)))
@@ -322,6 +324,16 @@ class SumatraPDFReaderApp(
                     self.status_label.configure(text=f"Açık sekmeye geçildi: {os.path.basename(path)}")
                     return
             self.load_pdf(path)
+
+    def _mark_overlay_boot_healthy(self):
+        if not self.winfo_exists():
+            return
+        try:
+            from pdf_editor.services.updater import mark_overlay_boot_healthy
+
+            mark_overlay_boot_healthy()
+        except Exception:
+            pass
 
     def _apply_window_icon(self):
         try:

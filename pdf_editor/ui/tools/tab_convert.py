@@ -26,6 +26,7 @@ from pdf_editor.core.pdf_helpers import (
     EncryptedPDFError,
     format_file_size,
     get_pdf_page_count,
+    is_same_path,
 )
 
 
@@ -561,6 +562,13 @@ class ConvertTab:
             return
 
         if not target:
+            return
+        if not os.path.isdir(target) and any(is_same_path(p, target) for p in self.conv_input_paths):
+            messagebox.showerror(
+                "Hata",
+                "Hedef dosya kaynak dosyalardan biriyle aynı olamaz.\nLütfen farklı bir çıktı dosya adı seçin.",
+                parent=self.window,
+            )
             return
 
         src_list = list(self.conv_input_paths)

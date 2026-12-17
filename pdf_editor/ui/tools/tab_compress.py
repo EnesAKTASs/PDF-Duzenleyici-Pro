@@ -26,6 +26,7 @@ class CompressTab:
         self.compress_file_path: str | None = None
         self.compress_file_size: int = 0
         self.is_analyzing: bool = False
+        self.is_compressing: bool = False
 
         self._build_ui()
 
@@ -189,13 +190,14 @@ class CompressTab:
             self.grayscale_checkbox.configure(state="normal")
 
     def select_compress_file(self):
-        if self.is_analyzing:
+        if self.is_analyzing or self.is_compressing:
             return
         path = filedialog.askopenfilename(title="Küçültülecek PDF Dosyasını Seçin", filetypes=[("PDF Dosyaları", "*.pdf")])
         if not path:
             return
         self.is_analyzing = True
         self.compress_select_btn.configure(state="disabled")
+        self.compress_btn.configure(state="disabled")
         self.set_status("PDF içeriği analiz ediliyor...")
         self.window.dispatcher.begin_work()
 
@@ -216,7 +218,9 @@ class CompressTab:
         self.is_analyzing = False
         if not self.window.winfo_exists():
             return
-        self.compress_select_btn.configure(state="normal")
+        if not self.is_compressing:
+            self.compress_select_btn.configure(state="normal")
+            self.compress_btn.configure(state="normal")
         if err == "ENCRYPTED":
             messagebox.showwarning("Şifreli Dosya", "Bu PDF şifre korumalı olduğu için açılamadı.")
             self.set_status("Hazır")
@@ -267,6 +271,8 @@ class CompressTab:
         self.set_status(f"Analiz tamamlandı: {filename} ({size_str})")
 
     def compress_pdf(self):
+        if self.is_analyzing or self.is_compressing:
+            return
         if not self.compress_file_path:
             messagebox.showwarning("Uyarı", "Lütfen önce küçültülecek bir PDF dosyası seçin.")
             return
@@ -288,6 +294,7 @@ class CompressTab:
         level = self.compress_level_var.get()
         to_gray = self.grayscale_var.get()
 
+        self.is_compressing = True
         self.compress_btn.configure(state="disabled")
         self.compress_select_btn.configure(state="disabled")
         self.compress_progress.configure(mode="indeterminate")
@@ -311,6 +318,7 @@ class CompressTab:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_compress_success(self, out_path: str, old_size: int, new_size: int):
+        self.is_compressing = False
         if not self.window.winfo_exists():
             return
         self.compress_progress.stop()
@@ -335,6 +343,7 @@ class CompressTab:
         messagebox.showinfo("Sıkıştırma Tamamlandı", f"{summary}\n\nKaydedilen dosya:\n{out_path}")
 
     def _on_compress_error(self, err_msg: str):
+        self.is_compressing = False
         if not self.window.winfo_exists():
             return
         self.compress_progress.stop()

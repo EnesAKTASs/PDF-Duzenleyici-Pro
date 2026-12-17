@@ -129,10 +129,13 @@ class UiDispatcher:
         self.widget = widget
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._polling: bool = False
+        self._stopped: bool = False
         self._after_id: str | None = None
         self._active_workers: int = 0
 
     def begin_work(self):
+        if self._stopped:
+            return
         _drain_deferred_tk_cleanups()
         self._active_workers += 1
         if not self._polling:
@@ -143,11 +146,19 @@ class UiDispatcher:
         self._active_workers = max(0, self._active_workers - 1)
 
     def post(self, fn, *args):
+        if self._stopped:
+            return
         self._queue.put((fn, args))
 
     def stop(self):
+        self._stopped = True
         self._active_workers = 0
         self._polling = False
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
         if self._after_id is not None:
             try:
                 self.widget.after_cancel(self._after_id)
@@ -157,6 +168,9 @@ class UiDispatcher:
         _drain_deferred_tk_cleanups()
 
     def _schedule_poll(self):
+        if self._stopped:
+            self._polling = False
+            return
         try:
             if self.widget.winfo_exists():
                 self._after_id = self.widget.after(20, self._drain)
@@ -165,22 +179,32 @@ class UiDispatcher:
 
     def _drain(self):
         self._after_id = None
+        if self._stopped:
+            self._polling = False
+            return
         try:
             if not self.widget.winfo_exists():
                 self._polling = False
                 return
             _drain_deferred_tk_cleanups()
-            while True:
+            # UI donmasını önlemek için tek turda en fazla 80 callback / 35 ms bütçe harca
+            import time as _time
+            deadline = _time.monotonic() + 0.035
+            count = 0
+            while count < 80:
                 try:
                     fn, args = self._queue.get_nowait()
                 except queue.Empty:
                     break
+                count += 1
                 try:
                     fn(*args)
                 except Exception:
                     _logger.exception("UiDispatcher callback hatası")
+                if count >= 8 and _time.monotonic() >= deadline:
+                    break
         finally:
-            if self._active_workers > 0 or not self._queue.empty():
+            if not self._stopped and (self._active_workers > 0 or not self._queue.empty()):
                 self._schedule_poll()
             else:
                 self._polling = False

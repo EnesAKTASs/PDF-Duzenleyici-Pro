@@ -184,17 +184,23 @@ def convert_image_formats(
     multi_dir_mode = total > 1 or os.path.isdir(target)
     if multi_dir_mode:
         os.makedirs(target, exist_ok=True)
+    reserved_paths = {os.path.normcase(os.path.abspath(p)) for p in src_list}
 
     for i, src_path in enumerate(src_list):
         if multi_dir_mode:
             stem = os.path.splitext(os.path.basename(src_path))[0]
-            out_file = os.path.join(target, f"{stem}.{ext}")
-            if is_same_path(src_path, out_file):
-                out_file = os.path.join(target, f"{stem}_donusturulmus.{ext}")
-            idx_c = 2
-            while is_same_path(src_path, out_file):
-                out_file = os.path.join(target, f"{stem}_donusturulmus_{idx_c}.{ext}")
-                idx_c += 1
+            cand = os.path.join(target, f"{stem}.{ext}")
+            norm_cand = os.path.normcase(os.path.abspath(cand))
+            if is_same_path(src_path, cand) or norm_cand in reserved_paths or os.path.exists(cand):
+                cand = os.path.join(target, f"{stem}_donusturulmus.{ext}")
+                norm_cand = os.path.normcase(os.path.abspath(cand))
+                idx_c = 2
+                while is_same_path(src_path, cand) or norm_cand in reserved_paths or os.path.exists(cand):
+                    cand = os.path.join(target, f"{stem}_donusturulmus_{idx_c}.{ext}")
+                    norm_cand = os.path.normcase(os.path.abspath(cand))
+                    idx_c += 1
+            out_file = cand
+            reserved_paths.add(os.path.normcase(os.path.abspath(out_file)))
         else:
             out_file = target
             if is_same_path(src_path, out_file):
@@ -266,7 +272,7 @@ def convert_docx_to_pdf(
     try:
         convert_office_via_libreoffice(src_path, target)
         return "Word (.docx) belgesi başarıyla PDF'e dönüştürüldü."
-    except Exception:
+    except FileNotFoundError:
         if missing_dxpdf:
             raise RuntimeError("'dxpdf' kütüphanesi kurulu değil (ve LibreOffice bulunamadı). PowerShell'de: pip install dxpdf")
         if dx_err is not None:
@@ -374,20 +380,26 @@ def convert_pptx_to_pdf(
 
         comtypes.CoInitialize()
         presentation = None
+        powerpoint = None
+        should_quit = False
         try:
             powerpoint = comtypes.client.CreateObject("PowerPoint.Application")
             existing_count = powerpoint.Presentations.Count
+            should_quit = existing_count == 0
             presentation = powerpoint.Presentations.Open(os.path.abspath(src_path), True, False, False)
             presentation.SaveAs(os.path.abspath(target), 32)
             presentation.Close()
             presentation = None
-            if existing_count == 0:
-                powerpoint.Quit()
             converted = True
         finally:
             if presentation is not None:
                 try:
                     presentation.Close()
+                except Exception:
+                    pass
+            if should_quit and powerpoint is not None:
+                try:
+                    powerpoint.Quit()
                 except Exception:
                     pass
             comtypes.CoUninitialize()

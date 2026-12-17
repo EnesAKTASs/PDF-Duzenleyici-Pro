@@ -463,6 +463,107 @@ def _env_fallback_key(provider_id: str) -> str:
     return ""
 
 
+_DPAPI_PREFIX = "dpapi:"
+
+
+def assert_secure_endpoint_url(url: str) -> str:
+    """Uzak sunucularda yalnızca HTTPS bağlantısına izin verir (HTTP yalnızca localhost içindir)."""
+    clean = (url or "").strip()
+    if not clean:
+        return clean
+    from urllib.parse import urlparse
+
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() == "http" and not is_local_endpoint(clean):
+        raise TranslationError(
+            "Güvenlik hatası: Uzak sunucular için şifresiz HTTP bağlantısına izin verilmiyor; "
+            "lütfen HTTPS adresi kullanın (HTTP yalnızca localhost / 127.0.0.1 içindir).",
+            kind="general",
+        )
+    return clean
+
+
+def _dpapi_protect_secret(secret: str) -> str:
+    """API anahtarını Windows DPAPI (Geçerli Kullanıcı) ile şifreleyerek saklar."""
+    import sys
+
+    raw_txt = (secret or "").strip()
+    if not raw_txt:
+        return ""
+    if raw_txt.startswith(_DPAPI_PREFIX) or sys.platform != "win32":
+        return raw_txt
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class _DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel32.LocalFree.restype = wintypes.HLOCAL
+
+        raw_bytes = raw_txt.encode("utf-8")
+        buf = (ctypes.c_ubyte * len(raw_bytes)).from_buffer_copy(raw_bytes)
+        in_blob = _DATA_BLOB(len(raw_bytes), buf)
+        out_blob = _DATA_BLOB()
+        # CRYPTPROTECT_UI_FORBIDDEN = 0x01
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), None, None, None, None, 0x01, ctypes.byref(out_blob)):
+            return raw_txt
+        try:
+            enc_bytes = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return _DPAPI_PREFIX + base64.b64encode(enc_bytes).decode("ascii")
+        finally:
+            if out_blob.pbData:
+                kernel32.LocalFree(ctypes.cast(out_blob.pbData, wintypes.HLOCAL))
+    except Exception:
+        return raw_txt
+
+
+def _dpapi_unprotect_secret(stored: str) -> tuple[str, bool]:
+    """Kayıtlı DPAPI anahtarını çözer. Dönüş: (duz_anahtar, sifrelenerek_yeniden_kaydedilmeli_mi)."""
+    import sys
+
+    val = (stored or "").strip()
+    if not val:
+        return "", False
+    if not val.startswith(_DPAPI_PREFIX):
+        return val, (sys.platform == "win32")
+    if sys.platform != "win32":
+        return "", False
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class _DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel32.LocalFree.restype = wintypes.HLOCAL
+
+        enc_bytes = base64.b64decode(val[len(_DPAPI_PREFIX) :].encode("ascii"))
+        if not enc_bytes:
+            return "", False
+        buf = (ctypes.c_ubyte * len(enc_bytes)).from_buffer_copy(enc_bytes)
+        in_blob = _DATA_BLOB(len(enc_bytes), buf)
+        out_blob = _DATA_BLOB()
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0x01, ctypes.byref(out_blob)):
+            return "", False
+        try:
+            dec_bytes = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return dec_bytes.decode("utf-8"), False
+        finally:
+            if out_blob.pbData:
+                kernel32.LocalFree(ctypes.cast(out_blob.pbData, wintypes.HLOCAL))
+    except Exception:
+        return "", False
+
+
 class TranslationConfigManager:
     """Kullanıcının seçtiği AI sağlayıcı, API anahtarı ve çeviri tercihlerini atomik olarak saklar."""
 
@@ -470,6 +571,7 @@ class TranslationConfigManager:
         if config_path is None:
             config_path = os.path.join(DEFAULT_CONFIG_DIR, "translation_config.json")
         self.config_path = config_path
+        self.last_load_warning: str | None = None
         self.data: dict = {
             "active_provider": "gemini",
             "auto_translate": False,
@@ -481,17 +583,22 @@ class TranslationConfigManager:
         self.load()
 
     def load(self):
+        self.last_load_warning = None
         if not os.path.exists(self.config_path):
             return
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
         except Exception:
-            # Bozuk yapılandırma dosyasını sessizce ezmek yerine .bak yedeği al
+            # Bozuk yapılandırma dosyasını sessizce ezmek yerine .bak yedeği al ve kullanıcıya bildir
             try:
                 shutil.copy2(self.config_path, self.config_path + ".bak")
             except Exception:
                 pass
+            self.last_load_warning = (
+                f"Çeviri ayarları dosyası okunamadığı için '{os.path.basename(self.config_path)}.bak' "
+                "olarak yedeklendi ve varsayılan ayarlar yüklendi."
+            )
             return
 
         if not isinstance(raw, dict):
@@ -517,6 +624,10 @@ class TranslationConfigManager:
                         val = saved_providers[pid].get(key)
                         if isinstance(val, str):
                             merged[key] = val.strip()
+                dec_key, needs_encrypt = _dpapi_unprotect_secret(merged.get("api_key", ""))
+                merged["api_key"] = dec_key
+                if needs_encrypt and dec_key:
+                    healed = True
                 clean_url = normalize_provider_base_url(pid, merged.get("base_url", ""))
                 if clean_url != merged.get("base_url"):
                     merged["base_url"] = clean_url
@@ -529,12 +640,18 @@ class TranslationConfigManager:
                     pass
 
     def save(self):
+        import copy
+
         cfg_dir = os.path.dirname(self.config_path)
         os.makedirs(cfg_dir, exist_ok=True)
+        payload = copy.deepcopy(self.data)
+        for pid, pcfg in (payload.get("providers") or {}).items():
+            if isinstance(pcfg, dict) and pcfg.get("api_key"):
+                pcfg["api_key"] = _dpapi_protect_secret(str(pcfg["api_key"]))
         fd, tmp_path = tempfile.mkstemp(prefix=".tr_cfg_", suffix=".tmp", dir=cfg_dir)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=2)
+                json.dump(payload, f, ensure_ascii=False, indent=2)
             try:
                 os.chmod(tmp_path, 0o600)
             except Exception:
@@ -584,6 +701,7 @@ class TranslationConfigManager:
     ):
         if active_provider not in TRANSLATOR_PROVIDERS:
             active_provider = "gemini"
+        clean_base_url = assert_secure_endpoint_url(normalize_provider_base_url(active_provider, base_url))
         self.data["active_provider"] = active_provider
         self.data["domain"] = domain if domain in TRANSLATION_DOMAINS else TRANSLATION_DOMAINS[0]
         if direction and direction in TRANSLATION_DIRECTIONS:
@@ -593,7 +711,7 @@ class TranslationConfigManager:
         defaults = TRANSLATOR_PROVIDERS[active_provider]
         self.data["providers"][active_provider] = {
             "api_key": api_key.strip(),
-            "base_url": normalize_provider_base_url(active_provider, base_url),
+            "base_url": clean_base_url,
             "model": model.strip() or defaults["models"][0],
         }
         self.save()
@@ -1099,7 +1217,7 @@ def _translate_http_error(err: Exception, provider: str, model: str = "") -> Tra
 
 def list_ollama_models(base_url: str = "http://localhost:11434", timeout: float = 4.0) -> list[str]:
     """Yerel Ollama sunucusunda kurulu modelleri listeler."""
-    url = normalize_provider_base_url("ollama", base_url) + "/api/tags"
+    url = assert_secure_endpoint_url(normalize_provider_base_url("ollama", base_url)) + "/api/tags"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -1117,7 +1235,7 @@ def fetch_available_models(
     Dönüş: (model_id_listesi, {gorunen_ad_lower: model_id})
     """
     defaults = TRANSLATOR_PROVIDERS[provider]
-    root = normalize_provider_base_url(provider, base_url)
+    root = assert_secure_endpoint_url(normalize_provider_base_url(provider, base_url))
     key = api_key.strip() or _env_fallback_key(provider)
 
     if provider == "ollama":
@@ -1215,7 +1333,7 @@ class HybridTranslatorService:
         on_model_resolved: Callable[[str], None] | None = None,
     ) -> str:
         info = TRANSLATOR_PROVIDERS[provider]
-        base_url = normalize_provider_base_url(provider, provider_cfg.get("base_url") or "")
+        base_url = assert_secure_endpoint_url(normalize_provider_base_url(provider, provider_cfg.get("base_url") or ""))
         model = (provider_cfg.get("model") or info["models"][0]).strip()
         api_key = provider_cfg.get("api_key", "").strip() or _env_fallback_key(provider)
         eff_timeout = float(timeout if timeout is not None else info.get("timeout", 45.0))
