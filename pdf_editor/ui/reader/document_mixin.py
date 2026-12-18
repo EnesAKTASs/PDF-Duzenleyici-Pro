@@ -169,12 +169,12 @@ class ReaderDocumentMixin:
         self._dedicated_tabs_row.configure(fg_color=COLORS["ribbon_tab_row_bg"])
         self.toolbar.configure(fg_color=COLORS["ribbon_body_bg"])
         if hasattr(self, "_toolbar_bottom_line"):
-            self._toolbar_bottom_line.configure(fg_color=COLORS["ribbon_sep"])
+            self._toolbar_bottom_line.configure(bg=COLORS["ribbon_sep"])
         self._ribbon_canvas.configure(bg=COLORS["ribbon_body_bg"])
         self._ribbon_inner.configure(fg_color=COLORS["ribbon_body_bg"])
         self._btn_rib_scroll_l.configure(fg_color=COLORS["bg_card"], hover_color=COLORS["sand_hover"], text_color=COLORS["text_muted"])
         self._btn_rib_scroll_r.configure(fg_color=COLORS["bg_card"], hover_color=COLORS["sand_hover"], text_color=COLORS["text_muted"])
-        self._qa_sep.configure(fg_color=COLORS["ribbon_sep"])
+        self._qa_sep.configure(bg=COLORS["ribbon_sep"])
 
         self.btn_toggle_left.configure(hover_color=COLORS["ribbon_tab_hover"], text_color=COLORS["sand_text"])
         self.btn_toggle_right.configure(hover_color=COLORS["ribbon_tab_hover"], text_color=COLORS["sand_text"])
@@ -206,7 +206,7 @@ class ReaderDocumentMixin:
                 pass
         for sep_g in getattr(self, "_ribbon_grp_seps", ()):
             try:
-                sep_g.configure(fg_color=COLORS["ribbon_sep"])
+                sep_g.configure(bg=COLORS["ribbon_sep"])
             except Exception:
                 pass
 
@@ -322,7 +322,7 @@ class ReaderDocumentMixin:
                 pass
         for cs in getattr(self, "_compact_seps", ()):
             try:
-                cs.configure(fg_color=COLORS["ribbon_sep"])
+                cs.configure(bg=COLORS["ribbon_sep"])
             except Exception:
                 pass
 

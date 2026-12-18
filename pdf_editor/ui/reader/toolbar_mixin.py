@@ -8,7 +8,7 @@ class ReaderToolbarMixin:
 
     # ======================== 1. TEK SIRA ÜST ARAÇ ÇUBUĞU ========================
     def _add_toolbar_sep(self, parent, side: str = "left", padx: int = 6, height: int = 22):
-        sep = ctk.CTkFrame(parent, width=1, height=height, fg_color=COLORS["border"])
+        sep = tk.Frame(parent, width=1, height=height, bg=COLORS["border"], bd=0, highlightthickness=0)
         sep.pack(side=side, padx=padx, pady=6)
 
     @staticmethod
@@ -53,14 +53,14 @@ class ReaderToolbarMixin:
             self._ribbon_grp_labels.append(lbl_t)
 
         if has_sep:
-            sep_f = ctk.CTkFrame(
+            sep_f = tk.Frame(
                 grp_outer,
                 width=1,
-                height=10,
-                corner_radius=0,
-                fg_color=COLORS["ribbon_sep"],
+                bg=COLORS["ribbon_sep"],
+                bd=0,
+                highlightthickness=0,
             )
-            sep_f.pack(side="right", fill="y", padx=(6, 4), pady=(6, 6))
+            sep_f.pack(side="right", fill="y", padx=(7, 5), pady=(6, 6))
             if hasattr(self, "_ribbon_grp_seps"):
                 self._ribbon_grp_seps.append(sep_f)
 
@@ -195,7 +195,7 @@ class ReaderToolbarMixin:
         self.btn_toggle_left.pack(side="left", padx=(0, 2))
         ModernTooltip(self.btn_toggle_left, "İçindekiler ve sayfa önizlemelerini aç/kapa (F4)")
 
-        self._qa_sep = ctk.CTkFrame(self._top_qa_row, width=1, height=22, fg_color=COLORS["ribbon_sep"])
+        self._qa_sep = tk.Frame(self._top_qa_row, width=1, height=22, bg=COLORS["ribbon_sep"], bd=0, highlightthickness=0)
         self._qa_sep.pack(side="left", padx=(4, 6), pady=9)
 
         # Sağ Sabit Hızlı Araçlar, Uzaktan Güncelleme & Bul Kutusu
@@ -362,7 +362,7 @@ class ReaderToolbarMixin:
         )
         self.toolbar.pack(fill="x", side="top")
         self.toolbar.pack_propagate(False)
-        self._toolbar_bottom_line = ctk.CTkFrame(self.toolbar, height=1, corner_radius=0, fg_color=COLORS["ribbon_sep"])
+        self._toolbar_bottom_line = tk.Frame(self.toolbar, height=1, bg=COLORS["ribbon_sep"], bd=0, highlightthickness=0)
         self._toolbar_bottom_line.pack(side="bottom", fill="x")
 
         # Şerit sağ kenarı: Kayan Panel / Sabitleme (Pin) düğmesi
@@ -1237,7 +1237,7 @@ class ReaderToolbarMixin:
         self._compact_seps = []
 
         def _c_sep():
-            sp = ctk.CTkFrame(parent, width=1, height=22, corner_radius=0, fg_color=COLORS["ribbon_sep"])
+            sp = tk.Frame(parent, width=1, height=22, bg=COLORS["ribbon_sep"], bd=0, highlightthickness=0)
             sp.pack(side="left", padx=4, pady=6)
             self._compact_seps.append(sp)
 

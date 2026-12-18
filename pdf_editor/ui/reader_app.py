@@ -117,7 +117,7 @@ class SumatraPDFReaderApp(
         self._tabbar_resize_job: str | None = None
         self._compact_mode_btns: dict[str, ctk.CTkButton] = {}
         self._compact_action_btns: list[ctk.CTkButton] = []
-        self._compact_seps: list[ctk.CTkFrame] = []
+        self._compact_seps: list[tk.Frame] = []
 
         # Kalem ve Geometrik Şekil/Ok Ayarları
         self.pen_color: str = PEN_DEFAULT_COLOR

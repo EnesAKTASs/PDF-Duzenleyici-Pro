@@ -3,6 +3,10 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.5.1 — Görünür Şerit & Araç Grubu Ayırıcı Çizgileri Düzeltmesi (2026-12-18)
+
+- Şerit Grupları Arası Dikey Ayırıcı Çizgi Düzeltmesi: CustomTkinter 1 px genişlikteki ayırıcı çerçevelerinin Windows DPI ölçeklemesinde beyaz zeminle karışıp görünmez kalması sorunu çözüldü; tüm şerit sekmeleri, sade tek satır mod ve üst çubuk ayırıcıları doğrudan yerel tk.Frame (1 px, #BCB8AF / #CBD5E1 / #334155) çizgilerine dönüştürülerek netleştirildi.
+
 ## v3.5.0 — Ferah Arka Plan, Şerit Ayırıcılar, Kayan/Sabitlenebilir Panel, Sade Tek Satır Modu & Okunaklı Sekmeler (2026-12-18)
 
 - Daha Ferah Beyaza Yakın Duvar & İnce Grup Ayırıcıları: Klasik tema arka planları ve okuma duvarı (#F7F6F4) sarımsı ekru/bej tonundan arındırılarak beyaza yaklaştırıldı; tüm şerit sekmelerindeki araç grupları arasına net 1 px dikey ayırıcı çizgiler eklendi.

@@ -23,7 +23,8 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
-| **v3.5.0** | 2026-12-18 | **Arayüz Konforu & Özelleştirme:** Beyaza yakın ferah duvar tonu, şerit grupları arası 1 px ayırıcı çizgiler, **📌 Sabitlenebilir / Kayan Üst Panel (`Ctrl+F1`)**, klasik tek satır **Sade / Standart Görünüm** modu ve daha büyük/uzun açık PDF sekme isimleri |
+| **v3.5.1** | 2026-12-18 | **Görünür Şerit Ayırıcıları Düzeltmesi:** Windows DPI ölçeklemesinde beyaz zeminle kaybolan `1 px` `CTkFrame` grup ayırıcıları yerel `tk.Frame` dikey çizgilerine geçirilerek `Araçlar / Düzenle & Not / Çizim & Şekil / Sayfa Görünümü / Yapay Zekâ` ve diğer şerit sekmelerindeki ayraçlar netleştirildi |
+| **v3.5.0** | 2026-12-18 | **Arayüz Konforu & Özelleştirme:** Beyaza yakın ferah duvar tonu, **📌 Sabitlenebilir / Kayan Üst Panel (`Ctrl+F1`)**, klasik tek satır **Sade / Standart Görünüm** modu ve daha büyük/uzun açık PDF sekme isimleri |
 | **v3.4.0** | 2026-12-17 | **Kapsamlı Güvenlik, Veri Bütünlüğü & Kararlılık Sürümü:** Sahip-parolalı PDF şifre koruma, sansür/metadata tam yeniden yazım, atomik Farklı Kaydet, zorunlu SHA-256 + ZIP/indirme sınırları ve 3-açılışta otomatik güncelleme kurtarma; API anahtarları için Windows DPAPI şifrelemesi & HTTPS zorlaması; `90°/270°` kaşe yönelimi, kaligrafi CropBox uyumu, döndürülmüş metin/tablo düzeltmeleri, 8+ sayfa OCR Undo, Form XObject geçmişi ve bütçeli `UiDispatcher` |
 | **v3.3.2** | 2026-12-16 | **Tablo → Excel Hata Giderimi & Güçlendirme:** `_shared.py` görsel kırpım `NameError` ve boşta bekleyen `UiDispatcher` kilitlenmesi düzeltildi; `0°/90°/180°/270°` döndürülmüş + `CropBox` sayfalarda display-uzayı tablo çıkarımı, güncel Gemini 3.8 AI Vision ve koyu başlık destekli çevrimdışı Piksel-OCR eklendi |
 | **v3.3.1** | 2026-12-16 | **Hız Kontrolü (WSOLA) & Sade Kadın Sesi:** Ton bozmayan saf Python `0.8x–2.0x` WSOLA konuşma hızlandırma/yavaşlatma, yalnızca doğal kadın sesi seçimi ve gereksiz indirme butonunun kaldırılması |
@@ -50,5 +51,5 @@ python main.py
 Yeni sürüm paketi üretmek ve GitHub + sürüm günlüğünü güncellemek için:
 
 ```powershell
-python guncelleme_yayinla.py --version 3.5.0 --notes "..." --push
+python guncelleme_yayinla.py --version 3.5.1 --notes "..." --push
 ```

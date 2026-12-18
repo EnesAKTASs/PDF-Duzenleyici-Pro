@@ -66,7 +66,7 @@ COLORS = {
     "ribbon_tab_inactive_text": "#334155",
     "ribbon_accent": "#EA580C",
     "ribbon_group_title": "#646970",
-    "ribbon_sep": "#C9C6BE",
+    "ribbon_sep": "#BCB8AF",
     "input_bg": "#FFFFFF",
     "canvas_bg": "#F7F6F4",
     "canvas_border": "#D4D1CA",
