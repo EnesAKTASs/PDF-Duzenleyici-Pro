@@ -78,6 +78,10 @@ from pdf_editor.core.header_footer import (
     apply_header_footer,
     parse_page_range_spec,
 )
+from pdf_editor.core.handwriting_ocr import (
+    embed_handwriting_text_layer_on_page,
+    insert_handwriting_freetext_on_page,
+)
 from pdf_editor.core.history import (
     DocumentCommandHistory,
     PageSnapshot,
@@ -178,6 +182,7 @@ from pdf_editor.services.updater import (
 from pdf_editor.ui.translation_dialog import TranslationSettingsDialog
 from pdf_editor.ui.update_dialog import RemoteUpdateDialog
 from pdf_editor.ui.print_dialog import PrintDialog
+from pdf_editor.ui.handwriting_dialog import HandwritingOcrDialog
 from pdf_editor.ui.widgets import ModernTooltip, UiDispatcher
 
 ctk.set_appearance_mode("Light")
@@ -225,6 +230,7 @@ __all__ = [
     "FONT_FAMILY",
     "FindBarWidget",
     "FreeTextEditorPopup",
+    "HandwritingOcrDialog",
     "HeaderFooterDialog",
     "HybridTranslatorService",
     "Image",
@@ -310,6 +316,7 @@ __all__ = [
     "ctk",
     "ctypes",
     "delete_annot_by_xref",
+    "embed_handwriting_text_layer_on_page",
     "export_tables_to_csv",
     "export_tables_to_xlsx",
     "extract_document_toc",
@@ -335,6 +342,7 @@ __all__ = [
     "get_resource_path",
     "get_tts_engine",
     "has_meaningful_page_text",
+    "insert_handwriting_freetext_on_page",
     "inspect_inline_text_style",
     "is_same_path",
     "is_short_word_query",

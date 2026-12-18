@@ -1,12 +1,22 @@
 {
-  "version": "3.6.0",
+  "version": "3.7.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-18 18:08 UTC",
-  "notes": "v3.6.0: Görsel Sayfa Düzenleme'ye sayfa aralığı seçimi (450-460), Ctrl+A, Tersini Seç, Seçilenleri Bırak/Ayır eklendi; Dosya/Şerit/Sade modlarına kablolu (USB), ağ yazıcısı ve Microsoft Print to PDF destekli canlı baskı önizlemeli Yazdır (Ctrl+P) özelliği kazandırıldı.",
+  "published_at": "2026-12-18 18:23 UTC",
+  "notes": "v3.7.0: Mevcut AI anahtarınızla çalışan El Yazısı Notları → Düz Metin (OCR) özelliği eklendi (Giriş, Yorum & Not, Çizim & Şekil, Sağ Tık ve Ctrl+Shift+H); bölge seçerek veya sayfa/aralık halinde Birebir / Düzenli / Özet okuma ve tek tıkla Metin Kutusu, Yapışkan Not, Çalışma Notları, .txt/.md ile Ctrl+F Aranabilir Katman çıktıları sunuldu.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "43e7086dbff695ff10ee5ac724453f63332ac9f8ba2380b6f271fcd6adcc4b32",
-  "patch_size": 449068,
+  "patch_sha256": "f376be098d40c7c0fae508d161aa0f6d4366da12051c3ef65f59023e2dfb3077",
+  "patch_size": 466352,
   "release_history": [
+    {
+      "version": "3.7.0",
+      "date": "2026-12-18",
+      "title": "Yapay Zekâ Destekli El Yazısı Notları → Düz Metin (OCR) & Aranabilir PDF Katmanı",
+      "highlights": [
+        "El Yazısı Notları Mevcut AI Anahtarınızla Düz Metne Çevirme: Giriş → Yapay Zekâ, Yorum & Not → Metin Tanıma, Çizim & Şekil → Düzenle, sağ tık menüsü ve Ctrl+Shift+H ile taranmış/fotoğraf el yazısı notları veya PDF kalem (Ink) çizimlerini dikdörtgen seçerek ya da sayfa/aralık halinde okuma desteği eklendi.",
+        "Üç Okuma Biçimi & Akıllı AI Motoru: Birebir Çevir, Düzenli Notlar (İmlâ/Paragraf toparlama) ve Madde Madde Çalışma Özeti seçenekleri; Gemini, OpenAI, Anthropic Claude, OpenAI-uyumlu ve yerel Ollama ayarlarındaki mevcut DPAPI korumalı anahtarı ve ortak run_ai_vision altyapısını kullanır.",
+        "Tek Tıkla 6 Çıktı Aksiyonu: Tanınan düzenlenebilir düz metni panoya kopyalama, doğrudan sayfaya beyaz Metin Kutusu veya Yapışkan Not olarak yerleştirme (Ctrl+Z destekli), Sağ Çalışma Notları'na ekleme, .txt/.md dışa aktarma ve Ctrl+F ile aranabilir görünmez Türkçe Unicode metin katmanı olarak PDF'e gömme özellikleri sunuldu."
+      ]
+    },
     {
       "version": "3.6.0",
       "date": "2026-12-18",

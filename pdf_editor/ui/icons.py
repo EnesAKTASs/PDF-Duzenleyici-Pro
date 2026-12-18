@@ -691,6 +691,21 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.line([22, 49, 38, 49], fill="#94A3B8", width=3)
     set_icon("print", im, 18, with_large=True)
 
+    # El Yazısı → Metin (AI El Yazısı OCR: Kağıt üzerinde el yazısı dalgası + kalem ucu + AI yıldızı)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 8, 48, 56], radius=7, fill="#F5F3FF", outline="#6D28D9", width=3)
+    # Üstte el yazısı kıvrımı (mavi-mor el yazısı)
+    d.line([(16, 22), (21, 17), (26, 24), (31, 18), (36, 23)], fill="#7C3AED", width=3)
+    # Altta düz basılı metin satırları (temiz düz yazı)
+    d.line([16, 34, 41, 34], fill="#4C1D95", width=3)
+    d.line([16, 42, 37, 42], fill="#4C1D95", width=3)
+    # Sağ altta dolmakalem/kalem ucu
+    d.polygon([(36, 54), (42, 40), (54, 28), (58, 32), (46, 44)], fill="#EA580C", outline="#9A3412")
+    # Sağ üstte küçük AI parıltısı
+    d.polygon([(52, 8), (54, 13), (59, 15), (54, 17), (52, 22), (50, 17), (45, 15), (50, 13)], fill="#F59E0B")
+    set_icon("handwriting_ocr", im, 18, with_large=True)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

@@ -92,7 +92,7 @@ class ReaderInteractionMixin:
             new_cursor = "circle" if self.pen_eraser_mode else "tcross"
         elif self.interaction_mode in ("freetext", "stamp_place"):
             new_cursor = "tcross"
-        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "measure"):
+        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "handwriting_crop", "measure"):
             new_cursor = "crosshair"
         elif self.interaction_mode == "form":
             new_cursor = "hand2"
@@ -119,7 +119,7 @@ class ReaderInteractionMixin:
                     hover_color = "#4F46E5"
                     hover_is_widget = True
                     new_cursor = "hand2"
-            elif self.interaction_mode not in ("edit_text", "snapshot", "redact", "table_crop", "measure", "stamp_place"):
+            elif self.interaction_mode not in ("edit_text", "snapshot", "redact", "table_crop", "handwriting_crop", "measure", "stamp_place"):
                 hit_st = self._find_sticky_at(p_entry, cx, cy)
                 if hit_st is not None:
                     hovered_xref = hit_st["xref"]
@@ -361,7 +361,7 @@ class ReaderInteractionMixin:
             self._set_canvas_cursor("circle" if self.pen_eraser_mode else "tcross")
         elif self.interaction_mode in ("freetext", "stamp_place"):
             self._set_canvas_cursor("tcross")
-        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "measure"):
+        elif self.interaction_mode in ("snapshot", "redact", "table_crop", "handwriting_crop", "measure"):
             self._set_canvas_cursor("crosshair")
         elif self.interaction_mode == "form":
             self._set_canvas_cursor("hand2")
@@ -393,7 +393,7 @@ class ReaderInteractionMixin:
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
         p_idx = self._find_page_at(cx, cy)
-        if p_idx is None and self.interaction_mode in ("snapshot", "redact", "table_crop"):
+        if p_idx is None and self.interaction_mode in ("snapshot", "redact", "table_crop", "handwriting_crop"):
             p_idx = self._find_nearest_page_for_crop(cx, cy)
 
         if p_idx is None:
@@ -413,7 +413,7 @@ class ReaderInteractionMixin:
             self._place_pending_stamp_at(p_entry, cx, cy)
             return
 
-        if self.interaction_mode in ("snapshot", "redact", "table_crop"):
+        if self.interaction_mode in ("snapshot", "redact", "table_crop", "handwriting_crop"):
             self._close_sticky_popup()
             self._close_freetext_editor()
             self._close_widget_editor()
@@ -1095,8 +1095,9 @@ class ReaderInteractionMixin:
         rx1, ry1 = max(box["x0"], px), max(box["y0"], py)
         is_red = box["mode"] == "redact"
         is_tbl = box["mode"] == "table_crop"
-        outline_col = "#DC2626" if is_red else ("#15803D" if is_tbl else "#D97706")
-        fill_col = "#111827" if is_red else ("#DCFCE7" if is_tbl else "#FEF3C7")
+        is_hw = box["mode"] == "handwriting_crop"
+        outline_col = "#DC2626" if is_red else ("#15803D" if is_tbl else ("#6D28D9" if is_hw else "#D97706"))
+        fill_col = "#111827" if is_red else ("#DCFCE7" if is_tbl else ("#EDE9FE" if is_hw else "#FEF3C7"))
         self.canvas.create_rectangle(
             rx0, ry0, rx1, ry1,
             outline=outline_col,
@@ -1116,7 +1117,7 @@ class ReaderInteractionMixin:
         rx0, ry0 = min(box["x0"], box["x1"]), min(box["y0"], box["y1"])
         rx1, ry1 = max(box["x0"], box["x1"]), max(box["y0"], box["y1"])
         if (rx1 - rx0) < 8.0 or (ry1 - ry0) < 8.0:
-            if box["mode"] in ("table_crop", "snapshot", "redact"):
+            if box["mode"] in ("table_crop", "handwriting_crop", "snapshot", "redact"):
                 self.status_label.configure(text="İpucu: Alan seçmek için sol tuşla sürükleyip dikdörtgen çizin (ESC ile iptal).")
             return
         p_entry = self._get_rendered_page_by_id(box["page_idx"])
@@ -1176,6 +1177,31 @@ class ReaderInteractionMixin:
                     self.open_table_export_dialog(initial_tables=[], skip_auto_scan=True, diag_info=diag)
             except Exception as err:
                 messagebox.showerror("Tablo Çıkarma Hatası", f"Seçilen alandan tablo okunamadı:\n{err}")
+            return
+
+        if box["mode"] == "handwriting_crop":
+            try:
+                inv_mat = p_entry["inv_pix_mat"]
+                ox, oy = p_entry["x"], p_entry["y"]
+                p_tl = pymupdf.Point(rx0 - ox, ry0 - oy) * inv_mat
+                p_br = pymupdf.Point(rx1 - ox, ry1 - oy) * inv_mat
+                disp_rect = (
+                    min(p_tl.x, p_br.x),
+                    min(p_tl.y, p_br.y),
+                    max(p_tl.x, p_br.x),
+                    max(p_tl.y, p_br.y),
+                )
+                pg_idx = p_entry["page_idx"]
+                hw_im = capture_page_snapshot_pil(self.doc, p_entry, rx0, ry0, rx1, ry1, dpi=240)
+                self.set_interaction_mode("select")
+                self.open_handwriting_ocr_dialog(
+                    region_pil=hw_im,
+                    page_idx=pg_idx,
+                    disp_rect=disp_rect,
+                    auto_start=True,
+                )
+            except Exception as err:
+                messagebox.showerror("El Yazısı OCR Hatası", f"Seçilen el yazısı bölgesi yakalanamadı:\n{err}")
             return
 
         if box["mode"] == "snapshot":
@@ -1325,6 +1351,168 @@ class ReaderInteractionMixin:
             messagebox.showinfo("Bilgi", "Önce tablosunu aktarmak istediğiniz PDF belgesini açın.")
             return
         self.set_interaction_mode("table_crop")
+
+    # ======================== v3.7: AI EL YAZISI OCR → DÜZ METİN ========================
+    def start_handwriting_crop_mode(self):
+        """El yazısı notları AI ile düz yazıya çevirmek için alan seçme modunu başlatır (Ctrl+Shift+H)."""
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce el yazısı notlarını okumak istediğiniz PDF belgesini açın.")
+            return
+        self.set_interaction_mode("handwriting_crop")
+
+    def _hw_provide_pdf_bytes(self) -> bytes | None:
+        if self.doc is None:
+            return None
+        if self.has_unsaved_annots or self._sticky_cache or not self.doc_path or not os.path.isfile(self.doc_path):
+            self._save_active_sticky_content_if_open()
+            return self.doc.tobytes(garbage=0)
+        return None
+
+    def _hw_insert_freetext(self, page_idx: int, text: str, anchor_disp_rect: tuple[float, float, float, float] | None):
+        if self.doc is None or not (0 <= page_idx < self.total_pages):
+            return
+        try:
+            before = self._capture_pages_for_history([page_idx], include_contents=False)
+            insert_handwriting_freetext_on_page(
+                self.doc,
+                page_idx,
+                text,
+                anchor_disp_rect=anchor_disp_rect,
+                freetext_meta=self._freetext_meta,
+            )
+            after = self._capture_pages_for_history([page_idx], include_contents=False)
+            self._cmd_history.record("El yazısı metin kutusu", before, after)
+            if page_idx != self.current_page and self.view_mode == "single":
+                self.go_to_page(page_idx)
+            self._commit_page_edit(page_idx)
+            self.status_label.configure(
+                text=f"✓ El yazısı metni Sayfa {page_idx + 1} üzerine Metin Kutusu olarak eklendi (Ctrl+Z destekli)."
+            )
+        except Exception as err:
+            messagebox.showerror("Metin Kutusu Hatası", f"Metin kutusu sayfaya eklenemedi:\n{err}")
+
+    def _hw_insert_sticky(self, page_idx: int, text: str, anchor_disp_rect: tuple[float, float, float, float] | None):
+        if self.doc is None or not (0 <= page_idx < self.total_pages):
+            return
+        try:
+            pg = self.doc[page_idx]
+            pr = pg.rect
+            del pg
+            if anchor_disp_rect is not None:
+                ar = pymupdf.Rect(anchor_disp_rect).intersect(pr)
+                disp_x = min(max(18.0, float(ar.x1) + 12.0), max(18.0, float(pr.width) - 36.0))
+                disp_y = min(max(18.0, float(ar.y0) + 6.0), max(18.0, float(pr.height) - 36.0))
+            else:
+                disp_x = max(24.0, float(pr.width) - 56.0)
+                disp_y = 32.0
+
+            note_body = f"[El Yazısı OCR]\n{text.strip()}"
+            before = self._capture_pages_for_history([page_idx], include_contents=False)
+            new_xref, _ = create_sticky_annot_at_pdf_point(
+                self.doc,
+                page_idx,
+                disp_x,
+                disp_y,
+                self.sticky_color_key,
+                content=note_body,
+            )
+            self._sticky_cache[new_xref] = {
+                "page_idx": page_idx,
+                "content": note_body,
+                "theme_key": self.sticky_color_key,
+            }
+            after = self._capture_pages_for_history([page_idx], include_contents=False)
+            self._cmd_history.record("El yazısı yapışkan notu", before, after)
+            if page_idx != self.current_page and self.view_mode == "single":
+                self.go_to_page(page_idx)
+            self._commit_page_edit(page_idx)
+            self.status_label.configure(
+                text=f"✓ El yazısı metni Sayfa {page_idx + 1} üzerine Yapışkan Not olarak eklendi (Ctrl+Z destekli)."
+            )
+        except Exception as err:
+            messagebox.showerror("Yapışkan Not Hatası", f"Yapışkan not sayfaya eklenemedi:\n{err}")
+
+    def _hw_append_study_notes(self, text: str):
+        clean = str(text or "").strip()
+        if not clean:
+            return
+        if str(self.right_panel) not in self.paned_window.panes():
+            self.toggle_right_panel()
+        try:
+            self.right_tabs.set("Not Defteri")
+        except Exception:
+            pass
+        cur = self.note_box.get("1.0", "end").strip()
+        sep = "\n\n" if cur else ""
+        self.note_box.insert("end", f"{sep}[El Yazısı OCR - Sayfa {self.current_page + 1}]\n{clean}")
+        self.status_label.configure(text="✓ El yazısı metni Sağ Çalışma Panelindeki Not Defteri'ne eklendi.")
+
+    def _hw_embed_search_layer(
+        self,
+        page_text_pairs: list[tuple[int, str]],
+        anchor_disp_rect: tuple[float, float, float, float] | None,
+    ):
+        if self.doc is None or not page_text_pairs:
+            return
+        valid_pairs = [(int(pi), str(t).strip()) for pi, t in page_text_pairs if 0 <= int(pi) < self.total_pages and str(t).strip()]
+        if not valid_pairs:
+            return
+        target_pages = sorted({pi for pi, _t in valid_pairs})
+        try:
+            before = self._capture_pages_for_history(target_pages, include_contents=True)
+            total_words = 0
+            for pi, p_txt in valid_pairs:
+                total_words += embed_handwriting_text_layer_on_page(self.doc, pi, p_txt, disp_rect=anchor_disp_rect)
+            after = self._capture_pages_for_history(target_pages, include_contents=True)
+            self._cmd_history.record("El yazısı aranabilir katman", before, after)
+            for pi in target_pages:
+                self._commit_page_edit(pi)
+            self.status_label.configure(
+                text=f"✓ {total_words} kelime görünmez arama katmanı olarak eklendi (Ctrl+F ile aranabilir)."
+            )
+        except Exception as err:
+            messagebox.showerror("Metin Katmanı Hatası", f"PDF arama katmanı eklenemedi:\n{err}")
+
+    def open_handwriting_ocr_dialog(
+        self,
+        *,
+        region_pil: Image.Image | None = None,
+        page_idx: int | None = None,
+        disp_rect: tuple[float, float, float, float] | None = None,
+        auto_start: bool = True,
+    ):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Önce bir PDF belgesi açın.")
+            return None
+
+        if getattr(self, "_handwriting_dialog", None) is not None and self._handwriting_dialog.winfo_exists():
+            try:
+                self._handwriting_dialog._on_close()
+            except Exception:
+                pass
+            self._handwriting_dialog = None
+
+        tgt_page = self.current_page if page_idx is None else max(0, min(int(page_idx), self.total_pages - 1))
+        dlg = HandwritingOcrDialog(
+            self,
+            pdf_path=self.doc_path,
+            total_pages=self.total_pages,
+            current_page_idx=tgt_page,
+            display_title=os.path.basename(self.doc_path or "Belge"),
+            region_pil=region_pil,
+            anchor_disp_rect=disp_rect,
+            source_pdf_bytes_provider=self._hw_provide_pdf_bytes,
+            password=self._doc_password,
+            config_mgr=self.translation_config,
+            auto_start=auto_start,
+            on_open_ai_settings=self.open_translation_settings,
+            on_insert_freetext=self._hw_insert_freetext,
+            on_insert_sticky=self._hw_insert_sticky,
+            on_send_study_notes=self._hw_append_study_notes,
+            on_embed_search_layer=self._hw_embed_search_layer,
+        )
+        self._handwriting_dialog = dlg
+        return dlg
 
     def _on_raster_table_extracted(
         self,

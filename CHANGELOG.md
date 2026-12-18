@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.7.0 — Yapay Zekâ Destekli El Yazısı Notları → Düz Metin (OCR) & Aranabilir PDF Katmanı (2026-12-18)
+
+- El Yazısı Notları Mevcut AI Anahtarınızla Düz Metne Çevirme: Giriş → Yapay Zekâ, Yorum & Not → Metin Tanıma, Çizim & Şekil → Düzenle, sağ tık menüsü ve Ctrl+Shift+H ile taranmış/fotoğraf el yazısı notları veya PDF kalem (Ink) çizimlerini dikdörtgen seçerek ya da sayfa/aralık halinde okuma desteği eklendi.
+- Üç Okuma Biçimi & Akıllı AI Motoru: Birebir Çevir, Düzenli Notlar (İmlâ/Paragraf toparlama) ve Madde Madde Çalışma Özeti seçenekleri; Gemini, OpenAI, Anthropic Claude, OpenAI-uyumlu ve yerel Ollama ayarlarındaki mevcut DPAPI korumalı anahtarı ve ortak run_ai_vision altyapısını kullanır.
+- Tek Tıkla 6 Çıktı Aksiyonu: Tanınan düzenlenebilir düz metni panoya kopyalama, doğrudan sayfaya beyaz Metin Kutusu veya Yapışkan Not olarak yerleştirme (Ctrl+Z destekli), Sağ Çalışma Notları'na ekleme, .txt/.md dışa aktarma ve Ctrl+F ile aranabilir görünmez Türkçe Unicode metin katmanı olarak PDF'e gömme özellikleri sunuldu.
+
 ## v3.6.0 — Görsel Sayfa Aralığı Seçimi & Ayrıştırma + Kablolu/Ağ Yazıcılarına Tam Yazdırma (Ctrl+P) (2026-12-18)
 
 - Görsel Sayfa Düzenle — Akıllı Sayfa Aralığı & Toplu Ayırma: '450-460' veya '1-3, 8' gibi aralık girişi (Enter), Ctrl+A (tümünü seç), ESC (seçimi temizle), Tersini Seç, ✂ Seçilenleri Bırak (seçili sayfalar hariç tümünü tek tıkla silme) ve 📤 Seçilenleri Ayır (çalışma alanını bozmadan seçili sayfaları ayrı PDF olarak kaydetme) eklendi; kaydetme akışı atomik geçici dosya korumasıyla güçlendirildi.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import bisect
 import csv
 import io
@@ -11,8 +10,6 @@ import os
 import re
 import statistics
 import tempfile
-import urllib.error
-import urllib.request
 import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 import pymupdf
@@ -488,21 +485,10 @@ def _extract_table_rows_via_ai_vision(
     """Yapılandırılmış multimodal AI (Gemini / OpenAI / Anthropic / Ollama Vision) ile görsel tablo okur."""
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     try:
-        from pdf_editor.services.translator import TranslationConfigManager
-        cfg = TranslationConfigManager()
+        from pdf_editor.services.translator import run_ai_vision
     except Exception as exc:
         diag["ai_error"] = f"AI yapılandırması yüklenemedi: {exc}"
         return []
-
-    active = str(cfg.data.get("active_provider") or "gemini")
-    order = [active] + [p for p in ("gemini", "openai", "anthropic", "openai_compat") if p != active]
-
-    work_im = pil_img.copy()
-    if max(work_im.size) > 1800:
-        work_im.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    work_im.save(buf, format="PNG")
-    b64_png = base64.b64encode(buf.getvalue()).decode("ascii")
 
     prompt = (
         "Extract the table shown in this image accurately as JSON. "
@@ -534,161 +520,27 @@ def _extract_table_rows_via_ai_vision(
             return []
         return _normalize_table_rows(rows_raw)
 
-    errors: list[str] = []
-    any_key = False
-    for pid in order:
-        p_cfg = cfg.get_provider_config(pid)
-        key = str(p_cfg.get("api_key") or "").strip()
-        if pid != "ollama" and not key:
-            continue
-        any_key = True
-
-        if pid == "gemini":
-            cand_models = []
-            for m in (str(p_cfg.get("model") or "").strip(), "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"):
-                if m and m not in cand_models:
-                    cand_models.append(m)
-            for mdl in cand_models:
-                use_thinking_zero = True
-                for _attempt in range(2):
-                    try:
-                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
-                        gen_cfg: dict = {"temperature": 0.0, "responseMimeType": "application/json"}
-                        if use_thinking_zero:
-                            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-                        body = {
-                            "contents": [{"parts": [{"inlineData": {"mimeType": "image/png", "data": b64_png}}, {"text": prompt}]}],
-                            "generationConfig": gen_cfg,
-                        }
-                        req = urllib.request.Request(
-                            url,
-                            data=json.dumps(body).encode("utf-8"),
-                            headers={"Content-Type": "application/json", "x-goog-api-key": key},
-                            method="POST",
-                        )
-                        with urllib.request.urlopen(req, timeout=24) as resp:
-                            res = json.loads(resp.read().decode("utf-8"))
-                        for c in res.get("candidates") or ():
-                            parts = (c.get("content") or {}).get("parts") or ()
-                            txt = "".join(str(p.get("text") or "") for p in parts)
-                            rows = _parse_json_rows(txt)
-                            if rows:
-                                diag["ai_provider"] = f"gemini/{mdl}"
-                                return rows
-                        errors.append(f"gemini/{mdl}: boş JSON yanıtı")
-                        break
-                    except urllib.error.HTTPError as err:
-                        err_txt = ""
-                        try:
-                            err_txt = err.read().decode("utf-8", errors="replace")[:180]
-                        except Exception:
-                            pass
-                        if err.code == 400 and use_thinking_zero:
-                            use_thinking_zero = False
-                            continue
-                        errors.append(f"gemini/{mdl}: HTTP {err.code}" + (f" ({err_txt[:80]})" if err_txt else ""))
-                        break
-                    except Exception as exc:
-                        errors.append(f"gemini/{mdl}: {type(exc).__name__}")
-                        break
-
-        elif pid in ("openai", "openai_compat"):
-            base_url = str(p_cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
-            mdl = str(p_cfg.get("model") or "gpt-4.1-mini").strip()
-            try:
-                body = {
-                    "model": mdl,
-                    "temperature": 0.0,
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_png}"}},
-                        ],
-                    }],
-                }
-                req = urllib.request.Request(
-                    f"{base_url}/chat/completions",
-                    data=json.dumps(body).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=24) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
-                txt = (((res.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-                rows = _parse_json_rows(txt)
-                if rows:
-                    diag["ai_provider"] = f"{pid}/{mdl}"
-                    return rows
-                errors.append(f"{pid}/{mdl}: boş yanıt")
-            except urllib.error.HTTPError as err:
-                errors.append(f"{pid}/{mdl}: HTTP {err.code}")
-            except Exception as exc:
-                errors.append(f"{pid}/{mdl}: {type(exc).__name__}")
-
-        elif pid == "anthropic":
-            mdl = str(p_cfg.get("model") or "claude-sonnet-4-0").strip()
-            try:
-                body = {
-                    "model": mdl,
-                    "max_tokens": 2048,
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64_png}},
-                            {"type": "text", "text": prompt},
-                        ],
-                    }],
-                }
-                req = urllib.request.Request(
-                    "https://api.anthropic.com/v1/messages",
-                    data=json.dumps(body).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=24) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
-                txt = "".join(str(b.get("text") or "") for b in (res.get("content") or ()) if b.get("type") == "text")
-                rows = _parse_json_rows(txt)
-                if rows:
-                    diag["ai_provider"] = f"anthropic/{mdl}"
-                    return rows
-                errors.append(f"anthropic/{mdl}: boş yanıt")
-            except urllib.error.HTTPError as err:
-                errors.append(f"anthropic/{mdl}: HTTP {err.code}")
-            except Exception as exc:
-                errors.append(f"anthropic/{mdl}: {type(exc).__name__}")
-
-        elif pid == "ollama" and active == "ollama":
-            base_url = str(p_cfg.get("base_url") or "http://localhost:11434").rstrip("/")
-            mdl = str(p_cfg.get("model") or "").strip()
-            if mdl:
-                try:
-                    body = {
-                        "model": mdl,
-                        "stream": False,
-                        "messages": [{"role": "user", "content": prompt, "images": [b64_png]}],
-                    }
-                    req = urllib.request.Request(
-                        f"{base_url}/api/chat",
-                        data=json.dumps(body).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(req, timeout=24) as resp:
-                        res = json.loads(resp.read().decode("utf-8"))
-                    txt = str((res.get("message") or {}).get("content") or "")
-                    rows = _parse_json_rows(txt)
-                    if rows:
-                        diag["ai_provider"] = f"ollama/{mdl}"
-                        return rows
-                except Exception as exc:
-                    errors.append(f"ollama/{mdl}: {type(exc).__name__}")
-
-    if not any_key and not errors:
-        diag["ai_error"] = "Yapılandırılmış bir AI Vision API anahtarı bulunamadı."
-    elif errors:
-        diag["ai_error"] = " | ".join(errors[:2])
+    raw_resp, _provider = run_ai_vision(
+        pil_img,
+        prompt,
+        json_mode=True,
+        temperature=0.0,
+        max_tokens=2048,
+        timeout=24.0,
+        max_dim=1800,
+        candidate_gemini_fallbacks=("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"),
+        provider_fallback=True,
+        diagnostics=diag,
+    )
+    if not raw_resp:
+        return []
+    try:
+        rows = _parse_json_rows(raw_resp)
+        if rows:
+            return rows
+        diag["ai_error"] = "AI boş veya tablosuz JSON yanıtı döndürdü."
+    except Exception as exc:
+        diag["ai_error"] = f"AI JSON ayrıştırma hatası ({type(exc).__name__})"
     return []
 
 

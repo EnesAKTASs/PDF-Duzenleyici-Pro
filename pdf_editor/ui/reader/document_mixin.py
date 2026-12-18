@@ -1340,6 +1340,13 @@ class ReaderDocumentMixin:
             except Exception:
                 pass
             self._print_dialog = None
+        if getattr(self, "_handwriting_dialog", None) is not None:
+            try:
+                if self._handwriting_dialog.winfo_exists():
+                    self._handwriting_dialog._on_close()
+            except Exception:
+                pass
+            self._handwriting_dialog = None
         if getattr(self, "_tts_engine", None) is not None:
             try:
                 self._tts_engine.shutdown()

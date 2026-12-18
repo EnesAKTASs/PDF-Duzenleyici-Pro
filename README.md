@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.7.0** | 2026-12-18 | **AI El Yazısı → Düz Metin (`Ctrl+Shift+H`):** Mevcut AI anahtarınızla (Gemini/OpenAI/Claude/Ollama) taranmış el yazısı ve kalem çizimlerini seçerek veya sayfa/aralık halinde okuma (**Birebir / Düzenli / Özet**), doğrudan sayfaya **Metin Kutusu / Yapışkan Not / Aranabilir Metin Katmanı** (`Ctrl+F`) ekleme ve çalışma notlarına gönderme |
 | **v3.6.0** | 2026-12-18 | **Akıllı Sayfa Aralığı Yönetimi & Gelişmiş Yazdırma (`Ctrl+P`):** Görsel Sayfa Düzenleme'de aralıkla seçim (`450-460`), `Ctrl+A`, **Tersini Seç**, **Seçilenleri Bırak** ve **Seçilenleri Ayır**; canlı baskı önizlemeli kablolu/USB + ağ yazıcısı + Print to PDF destekli Windows GDI yazdırma penceresi |
 | **v3.5.1** | 2026-12-18 | **Görünür Şerit Ayırıcıları Düzeltmesi:** Windows DPI ölçeklemesinde beyaz zeminle kaybolan `1 px` `CTkFrame` grup ayırıcıları yerel `tk.Frame` dikey çizgilerine geçirilerek `Araçlar / Düzenle & Not / Çizim & Şekil / Sayfa Görünümü / Yapay Zekâ` ve diğer şerit sekmelerindeki ayraçlar netleştirildi |
 | **v3.5.0** | 2026-12-18 | **Arayüz Konforu & Özelleştirme:** Beyaza yakın ferah duvar tonu, **📌 Sabitlenebilir / Kayan Üst Panel (`Ctrl+F1`)**, klasik tek satır **Sade / Standart Görünüm** modu ve daha büyük/uzun açık PDF sekme isimleri |

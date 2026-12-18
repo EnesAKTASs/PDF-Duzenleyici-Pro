@@ -789,6 +789,10 @@ class ReaderToolbarMixin:
             g_ai, "AI\nÇevir", "translate", self.translate_current_selection,
             width=64, tooltip="Seçili metni Yapay Zekâ ile bağlamsal çevir (Ctrl+T)",
         )
+        self._home_hw_btn = self._make_ribbon_big_btn(
+            g_ai, "El Yazısı\nOCR", "handwriting_ocr", self.start_handwriting_crop_mode,
+            width=68, tooltip="El yazısı notları AI ile seçip düz metne çevir (Ctrl+Shift+H)",
+        )
         ready = self.translation_config.is_ready()
         self.btn_translate_cfg = self._make_ribbon_big_btn(
             g_ai, "AI\nAyarları", "translate", self.open_translation_settings,
@@ -856,6 +860,20 @@ class ReaderToolbarMixin:
         self._make_ribbon_mini_btn(
             ocr_col, "OCR → Metin", "export_doc", lambda: self.run_reader_ocr(all_pages=True, export_txt=True),
             width=114, tooltip="Taranmış belgeden OCR ile metin çıkarıp .txt olarak kaydet",
+        )
+        self._comment_hw_btn = self._make_ribbon_big_btn(
+            g_ocr, "El Yazısı\nSeç & Çevir", "handwriting_ocr", self.start_handwriting_crop_mode,
+            width=78, tooltip="El yazısı alanını çizerek seç ve mevcut AI anahtarınla düz metne çevir (Ctrl+Shift+H)",
+        )
+        hw_col = ctk.CTkFrame(g_ocr, height=10, fg_color="transparent")
+        hw_col.pack(side="left", padx=(2, 0), pady=1)
+        self._make_ribbon_mini_btn(
+            hw_col, "Sayfa El Yazısı (AI)", "handwriting_ocr", lambda: self.open_handwriting_ocr_dialog(auto_start=True),
+            width=126, tooltip="Aktif sayfayı veya seçilen sayfa aralığını AI ile el yazısı OCR yap",
+        )
+        self._make_ribbon_mini_btn(
+            hw_col, "AI Ayarları", "translate", self.open_translation_settings,
+            width=126, tooltip="El yazısı OCR ve çeviri için AI API anahtarını ayarla",
         )
 
         g_exp = self._make_ribbon_group(panel, "Yönetim & Dışa Aktar", has_sep=False)
@@ -989,6 +1007,10 @@ class ReaderToolbarMixin:
         self._make_ribbon_big_btn(
             g_edit, "Yinele", "redo", self.redo,
             width=64, tooltip="Geri alınan işlemi yinele (Ctrl+Y)",
+        )
+        self._draw_hw_btn = self._make_ribbon_big_btn(
+            g_edit, "El Yazısı\n→ Metin", "handwriting_ocr", self.start_handwriting_crop_mode,
+            width=74, tooltip="El yazısı çizim veya taranmış el yazısını seçip AI ile düz metne çevir (Ctrl+Shift+H)",
         )
 
     def _build_ribbon_view_tab(self):
@@ -2520,6 +2542,10 @@ class ReaderToolbarMixin:
             self._style_action_btn(self._home_snap_btn, mode == "snapshot", inactive_fg="transparent")
         if getattr(self, "_home_table_btn", None) is not None:
             self._style_action_btn(self._home_table_btn, mode == "table_crop", inactive_fg="transparent")
+        for hw_btn_attr in ("_home_hw_btn", "_comment_hw_btn", "_draw_hw_btn"):
+            hw_btn = getattr(self, hw_btn_attr, None)
+            if hw_btn is not None:
+                self._style_action_btn(hw_btn, mode == "handwriting_crop", inactive_fg="transparent")
         if getattr(self, "_draw_pen_btn", None) is not None:
             self._style_action_btn(self._draw_pen_btn, mode == "pen", inactive_fg="transparent")
         for sk, sbtn in getattr(self, "shape_tool_btns", {}).items():
@@ -2553,6 +2579,9 @@ class ReaderToolbarMixin:
         elif mode == "table_crop":
             self.canvas.configure(cursor="crosshair")
             self.status_label.configure(text="Tablo Seç Modu: Excel/CSV'ye aktarmak istediğiniz tablo alanını sürükleyip seçin (ESC ile iptal).")
+        elif mode == "handwriting_crop":
+            self.canvas.configure(cursor="crosshair")
+            self.status_label.configure(text="✍ El Yazısı Seç Modu: Düz metne çevirmek istediğiniz el yazısı alanını sürükleyip seçin (ESC ile iptal).")
         elif mode == "form":
             self.canvas.configure(cursor="hand2")
             self.status_label.configure(text="Form Doldur Modu: Vurgulanan mavi kutulara tıklayıp form alanlarını doldurun (ESC ile çık).")

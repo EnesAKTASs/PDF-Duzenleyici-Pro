@@ -3,7 +3,9 @@
 from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import closing
+import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -414,6 +416,13 @@ class _ThinkTagFilter:
         rem = self._buf
         self._buf = ""
         return rem
+
+
+def strip_think_tags(raw_text: str) -> str:
+    """Muhakeme modellerinin ürettiği <think>...</think> bloklarını metinden temizler."""
+    flt = _ThinkTagFilter()
+    cleaned = flt.feed(str(raw_text or "")) + flt.flush()
+    return cleaned.strip()
 
 
 def register_cancel_closer(cancel_event: threading.Event | None, resp):
@@ -1717,3 +1726,298 @@ class HybridTranslatorService:
                     emit_fn(str(txt))
                 if ev.get("done"):
                     break
+
+
+def _encode_image_to_png_b64(image_input, max_dim: int = 1800) -> str:
+    if isinstance(image_input, (bytes, bytearray)):
+        return base64.b64encode(bytes(image_input)).decode("ascii")
+    from PIL import Image as _PILImage
+
+    work_im = image_input.copy()
+    if work_im.mode not in ("RGB", "RGBA"):
+        work_im = work_im.convert("RGB")
+    if max_dim > 0 and max(work_im.size) > max_dim:
+        work_im.thumbnail((max_dim, max_dim), _PILImage.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    work_im.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def run_ai_vision(
+    image_input,
+    prompt: str,
+    *,
+    config_mgr: TranslationConfigManager | None = None,
+    system_prompt: str = "",
+    json_mode: bool = False,
+    temperature: float = 0.0,
+    max_tokens: int = 4096,
+    timeout: float = 35.0,
+    max_dim: int = 1800,
+    cancel_event: threading.Event | None = None,
+    candidate_gemini_fallbacks: tuple[str, ...] = ("gemini-2.5-flash", "gemini-2.5-flash-lite"),
+    provider_fallback: bool = True,
+    diagnostics: dict | None = None,
+) -> tuple[str, str]:
+    """
+    Mevcut AI yapılandırmasını (Gemini / OpenAI / Anthropic / OpenAI-Uyumlu / Ollama)
+    ve şifreli/ortam anahtarlarını kullanarak multimodal görsel analiz çalıştırır.
+    Dönüş: (yanit_metni, saglayici_model_etiketi)
+    """
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    if cancel_event is not None and cancel_event.is_set():
+        return "", ""
+
+    cfg = config_mgr if config_mgr is not None else TranslationConfigManager()
+    active = str(cfg.data.get("active_provider") or "gemini")
+    order = [active] + ([p for p in ("gemini", "openai", "anthropic", "openai_compat") if p != active] if provider_fallback else [])
+
+    b64_png = _encode_image_to_png_b64(image_input, max_dim=max_dim)
+    svc = HybridTranslatorService()
+
+    errors: list[str] = []
+    error_kinds: list[str] = []
+    any_key = False
+
+    def _record_err(label: str, tr_err: TranslationError):
+        errors.append(f"{label}: {tr_err}")
+        error_kinds.append(tr_err.kind)
+
+    for pid in order:
+        if cancel_event is not None and cancel_event.is_set():
+            return "", ""
+        p_cfg = cfg.get_provider_config(pid)
+        key = str(p_cfg.get("api_key") or "").strip() or _env_fallback_key(pid)
+        raw_url = str(p_cfg.get("base_url") or "")
+        try:
+            base_url = assert_secure_endpoint_url(normalize_provider_base_url(pid, raw_url))
+        except TranslationError as url_err:
+            _record_err(pid, url_err)
+            continue
+
+        if pid == "ollama" and active != "ollama":
+            continue
+        is_local_compat = pid == "openai_compat" and is_local_endpoint(base_url)
+        if pid != "ollama" and not is_local_compat and not key:
+            continue
+        any_key = True
+
+        if pid == "gemini":
+            raw_mdl = str(p_cfg.get("model") or "").strip() or TRANSLATOR_PROVIDERS["gemini"]["models"][0]
+            clean_primary = raw_mdl.removeprefix("models/")
+            if " " in clean_primary:
+                resolved = svc._resolve_gemini_display_name(base_url, clean_primary, key)
+                if resolved:
+                    clean_primary = resolved
+
+            cand_models: list[str] = [clean_primary]
+            if provider_fallback:
+                for fb_m in candidate_gemini_fallbacks:
+                    if fb_m and fb_m not in cand_models:
+                        cand_models.append(fb_m)
+
+            for mdl in cand_models:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "", ""
+                use_thinking_zero = True
+                for _attempt in range(2):
+                    try:
+                        safe_model = urllib.parse.quote(mdl.removeprefix("models/"), safe="")
+                        url = f"{base_url}/models/{safe_model}:generateContent"
+                        gen_cfg: dict = {"temperature": float(temperature), "maxOutputTokens": int(max_tokens)}
+                        if json_mode:
+                            gen_cfg["responseMimeType"] = "application/json"
+                        if use_thinking_zero:
+                            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                        body: dict = {
+                            "contents": [{
+                                "role": "user",
+                                "parts": [
+                                    {"inlineData": {"mimeType": "image/png", "data": b64_png}},
+                                    {"text": prompt},
+                                ],
+                            }],
+                            "generationConfig": gen_cfg,
+                        }
+                        if system_prompt.strip():
+                            body["system_instruction"] = {"parts": [{"text": system_prompt.strip()}]}
+                        req = urllib.request.Request(
+                            url,
+                            data=json.dumps(body).encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                "x-goog-api-key": key,
+                                "User-Agent": USER_AGENT,
+                            },
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            register_cancel_closer(cancel_event, resp)
+                            res = json.loads(resp.read().decode("utf-8", errors="replace"))
+                        fb_blk = (res.get("promptFeedback") or {}).get("blockReason")
+                        if fb_blk:
+                            _record_err(f"gemini/{mdl}", TranslationError(f"Güvenlik filtresi ({fb_blk})", kind="blocked"))
+                            break
+                        for c in res.get("candidates") or ():
+                            parts = (c.get("content") or {}).get("parts") or ()
+                            txt = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
+                            cleaned = strip_think_tags(txt)
+                            if cleaned:
+                                lbl = f"gemini/{mdl}"
+                                diag["ai_provider"] = lbl
+                                return cleaned, lbl
+                        _record_err(f"gemini/{mdl}", TranslationError("Model boş yanıt döndürdü.", kind="empty"))
+                        break
+                    except urllib.error.HTTPError as err:
+                        if err.code == 400 and use_thinking_zero:
+                            use_thinking_zero = False
+                            continue
+                        tr_err = _translate_http_error(err, "gemini", mdl)
+                        _record_err(f"gemini/{mdl}", tr_err)
+                        # Anahtar/bakiye hatasında farklı Gemini modeli denemek anlamsız
+                        if tr_err.kind in ("auth", "billing"):
+                            break
+                        break
+                    except Exception as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            return "", ""
+                        _record_err(f"gemini/{mdl}", _translate_http_error(exc, "gemini", mdl))
+                        break
+                if error_kinds and error_kinds[-1] in ("auth", "billing"):
+                    break
+
+        elif pid in ("openai", "openai_compat"):
+            mdl = str(p_cfg.get("model") or TRANSLATOR_PROVIDERS[pid]["models"][0]).strip()
+            headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            msgs: list[dict] = []
+            if system_prompt.strip():
+                msgs.append({"role": "system", "content": system_prompt.strip()})
+            msgs.append({
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_png}"}},
+                ],
+            })
+            for include_temp in (True, False):
+                try:
+                    body: dict = {"model": mdl, "messages": msgs, "max_tokens": int(max_tokens)}
+                    if include_temp:
+                        body["temperature"] = float(temperature)
+                    req = urllib.request.Request(
+                        f"{base_url}/chat/completions",
+                        data=json.dumps(body).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        register_cancel_closer(cancel_event, resp)
+                        res = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    txt = svc._extract_openai_text(res)
+                    cleaned = strip_think_tags(txt)
+                    if cleaned:
+                        lbl = f"{pid}/{mdl}"
+                        diag["ai_provider"] = lbl
+                        return cleaned, lbl
+                    _record_err(f"{pid}/{mdl}", TranslationError("Model boş yanıt döndürdü.", kind="empty"))
+                    break
+                except urllib.error.HTTPError as err:
+                    if err.code == 400 and include_temp:
+                        continue
+                    _record_err(f"{pid}/{mdl}", _translate_http_error(err, pid, mdl))
+                    break
+                except Exception as exc:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return "", ""
+                    _record_err(f"{pid}/{mdl}", _translate_http_error(exc, pid, mdl))
+                    break
+
+        elif pid == "anthropic":
+            mdl = str(p_cfg.get("model") or TRANSLATOR_PROVIDERS["anthropic"]["models"][0]).strip()
+            try:
+                body = {
+                    "model": mdl,
+                    "max_tokens": int(max_tokens),
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64_png}},
+                            {"type": "text", "text": prompt},
+                        ],
+                    }],
+                }
+                if system_prompt.strip():
+                    body["system"] = system_prompt.strip()
+                req = urllib.request.Request(
+                    f"{base_url}/messages",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-api-key": key,
+                        "anthropic-version": "2023-06-01",
+                        "User-Agent": USER_AGENT,
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    register_cancel_closer(cancel_event, resp)
+                    res = json.loads(resp.read().decode("utf-8", errors="replace"))
+                txt = "".join(str(b.get("text") or "") for b in (res.get("content") or ()) if b.get("type") == "text")
+                cleaned = strip_think_tags(txt)
+                if cleaned:
+                    lbl = f"anthropic/{mdl}"
+                    diag["ai_provider"] = lbl
+                    return cleaned, lbl
+                _record_err(f"anthropic/{mdl}", TranslationError("Model boş yanıt döndürdü.", kind="empty"))
+            except Exception as exc:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "", ""
+                _record_err(f"anthropic/{mdl}", _translate_http_error(exc, "anthropic", mdl))
+
+        elif pid == "ollama":
+            mdl = str(p_cfg.get("model") or "").strip()
+            if not mdl:
+                _record_err("ollama", TranslationError("Ollama için model adı tanımlı değil.", kind="not_found"))
+                continue
+            try:
+                msgs = []
+                if system_prompt.strip():
+                    msgs.append({"role": "system", "content": system_prompt.strip()})
+                msgs.append({"role": "user", "content": prompt, "images": [b64_png]})
+                body = {
+                    "model": mdl,
+                    "stream": False,
+                    "keep_alive": "10m",
+                    "options": {"temperature": float(temperature)},
+                    "messages": msgs,
+                }
+                req = urllib.request.Request(
+                    f"{base_url}/api/chat",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=max(float(timeout), 60.0)) as resp:
+                    register_cancel_closer(cancel_event, resp)
+                    res = json.loads(resp.read().decode("utf-8", errors="replace"))
+                txt = str((res.get("message") or {}).get("content") or "")
+                cleaned = strip_think_tags(txt)
+                if cleaned:
+                    lbl = f"ollama/{mdl}"
+                    diag["ai_provider"] = lbl
+                    return cleaned, lbl
+                _record_err(f"ollama/{mdl}", TranslationError("Model boş yanıt döndürdü.", kind="empty"))
+            except Exception as exc:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "", ""
+                _record_err(f"ollama/{mdl}", _translate_http_error(exc, "ollama", mdl))
+
+    if not any_key and not errors:
+        diag["ai_error"] = "Yapılandırılmış bir AI Vision API anahtarı bulunamadı."
+        diag["ai_error_kind"] = "no_key"
+    elif errors:
+        diag["ai_error"] = " | ".join(errors[:2])
+        diag["ai_error_kind"] = error_kinds[0] if error_kinds else "general"
+    return "", ""
