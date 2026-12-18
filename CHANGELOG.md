@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.6.0 — Görsel Sayfa Aralığı Seçimi & Ayrıştırma + Kablolu/Ağ Yazıcılarına Tam Yazdırma (Ctrl+P) (2026-12-18)
+
+- Görsel Sayfa Düzenle — Akıllı Sayfa Aralığı & Toplu Ayırma: '450-460' veya '1-3, 8' gibi aralık girişi (Enter), Ctrl+A (tümünü seç), ESC (seçimi temizle), Tersini Seç, ✂ Seçilenleri Bırak (seçili sayfalar hariç tümünü tek tıkla silme) ve 📤 Seçilenleri Ayır (çalışma alanını bozmadan seçili sayfaları ayrı PDF olarak kaydetme) eklendi; kaydetme akışı atomik geçici dosya korumasıyla güçlendirildi.
+- Yerel/USB, Ağ & Sanal PDF Yazıcılarına Tam Yazdırma (Ctrl+P): Dosya menüsü, Giriş → Araçlar şeridi ve Sade tek satır moduna Yazdır (Ctrl+P) düğmesi eklendi. Saf Windows WinSpool + GDI motoru kablolu/USB ve ağ/Wi-Fi yazıcılarını otomatik listeler, sürücü tercihlerini (DEVMODE) açar ve Microsoft Print to PDF için doğrudan çıktı dosyası sorar.
+- Canlı Baskı Önizlemeli Yazdır Penceresi: Tümü / Geçerli / Özel Aralık + Tek-Çift sayfa alt kümesi, Kopya sayısı + Harmanla (yazılım kontrollü güvenli çoklu kopya), Otomatik/Dikey/Yatay kağıt yönlendirmesi, Sığdır / %100 Gerçek Boyut / Büyüğü Küçült ölçekleme, Siyah-Beyaz ve 150/300/600 DPI ayarlarıyla canlı A4 baskı önizlemesi ve yazdırmayı anında durdurma (AbortDoc) sunuldu.
+
 ## v3.5.1 — Görünür Şerit & Araç Grubu Ayırıcı Çizgileri Düzeltmesi (2026-12-18)
 
 - Şerit Grupları Arası Dikey Ayırıcı Çizgi Düzeltmesi: CustomTkinter 1 px genişlikteki ayırıcı çerçevelerinin Windows DPI ölçeklemesinde beyaz zeminle karışıp görünmez kalması sorunu çözüldü; tüm şerit sekmeleri, sade tek satır mod ve üst çubuk ayırıcıları doğrudan yerel tk.Frame (1 px, #BCB8AF / #CBD5E1 / #334155) çizgilerine dönüştürülerek netleştirildi.

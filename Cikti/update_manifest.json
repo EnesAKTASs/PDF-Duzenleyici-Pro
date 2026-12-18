@@ -1,12 +1,22 @@
 {
-  "version": "3.5.1",
+  "version": "3.6.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-18 17:52 UTC",
-  "notes": "Güncelleme 3 görünürlük düzeltmesi: Windows DPI ölçeklemesinde beyaz zeminle kaybolan 1px şerit grup ayırıcıları yerel tk.Frame dikey ayırıcı çizgilerine geçirilerek tüm şerit sekmelerinde netleştirildi.",
+  "published_at": "2026-12-18 18:08 UTC",
+  "notes": "v3.6.0: Görsel Sayfa Düzenleme'ye sayfa aralığı seçimi (450-460), Ctrl+A, Tersini Seç, Seçilenleri Bırak/Ayır eklendi; Dosya/Şerit/Sade modlarına kablolu (USB), ağ yazıcısı ve Microsoft Print to PDF destekli canlı baskı önizlemeli Yazdır (Ctrl+P) özelliği kazandırıldı.",
   "patch_url": "guncelleme_paketi.zip",
-  "patch_sha256": "d5841c23acc0a1cd64e7a318646b4446e77a838341296544af476d3b55a1c437",
-  "patch_size": 427882,
+  "patch_sha256": "43e7086dbff695ff10ee5ac724453f63332ac9f8ba2380b6f271fcd6adcc4b32",
+  "patch_size": 449068,
   "release_history": [
+    {
+      "version": "3.6.0",
+      "date": "2026-12-18",
+      "title": "Görsel Sayfa Aralığı Seçimi & Ayrıştırma + Kablolu/Ağ Yazıcılarına Tam Yazdırma (Ctrl+P)",
+      "highlights": [
+        "Görsel Sayfa Düzenle — Akıllı Sayfa Aralığı & Toplu Ayırma: '450-460' veya '1-3, 8' gibi aralık girişi (Enter), Ctrl+A (tümünü seç), ESC (seçimi temizle), Tersini Seç, ✂ Seçilenleri Bırak (seçili sayfalar hariç tümünü tek tıkla silme) ve 📤 Seçilenleri Ayır (çalışma alanını bozmadan seçili sayfaları ayrı PDF olarak kaydetme) eklendi; kaydetme akışı atomik geçici dosya korumasıyla güçlendirildi.",
+        "Yerel/USB, Ağ & Sanal PDF Yazıcılarına Tam Yazdırma (Ctrl+P): Dosya menüsü, Giriş → Araçlar şeridi ve Sade tek satır moduna Yazdır (Ctrl+P) düğmesi eklendi. Saf Windows WinSpool + GDI motoru kablolu/USB ve ağ/Wi-Fi yazıcılarını otomatik listeler, sürücü tercihlerini (DEVMODE) açar ve Microsoft Print to PDF için doğrudan çıktı dosyası sorar.",
+        "Canlı Baskı Önizlemeli Yazdır Penceresi: Tümü / Geçerli / Özel Aralık + Tek-Çift sayfa alt kümesi, Kopya sayısı + Harmanla (yazılım kontrollü güvenli çoklu kopya), Otomatik/Dikey/Yatay kağıt yönlendirmesi, Sığdır / %100 Gerçek Boyut / Büyüğü Küçült ölçekleme, Siyah-Beyaz ve 150/300/600 DPI ayarlarıyla canlı A4 baskı önizlemesi ve yazdırmayı anında durdurma (AbortDoc) sunuldu."
+      ]
+    },
     {
       "version": "3.5.1",
       "date": "2026-12-18",

@@ -177,6 +177,7 @@ from pdf_editor.services.updater import (
 )
 from pdf_editor.ui.translation_dialog import TranslationSettingsDialog
 from pdf_editor.ui.update_dialog import RemoteUpdateDialog
+from pdf_editor.ui.print_dialog import PrintDialog
 from pdf_editor.ui.widgets import ModernTooltip, UiDispatcher
 
 ctk.set_appearance_mode("Light")
@@ -244,6 +245,7 @@ __all__ = [
     "PEN_NIB_TYPES",
     "PEN_THICKNESS_PRESETS",
     "PageSnapshot",
+    "PrintDialog",
     "READING_THEMES",
     "RIBBON_TAB_SPECS",
     "ReadingSessionManager",

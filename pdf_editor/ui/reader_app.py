@@ -214,6 +214,7 @@ class SumatraPDFReaderApp(
         self._selection_toolbar: SelectionToolbarPopup | None = None
         self._translation_popup: TranslationBubblePopup | None = None
         self._trans_dialog: TranslationSettingsDialog | None = None
+        self._print_dialog: PrintDialog | None = None
         self._widget_popup: InlineWidgetEditorPopup | None = None
         self._snapshot_toast: SnapshotToastPopup | None = None
         self._signature_store = SignatureStore()

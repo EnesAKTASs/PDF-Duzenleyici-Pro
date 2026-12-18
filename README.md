@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.6.0** | 2026-12-18 | **Akıllı Sayfa Aralığı Yönetimi & Gelişmiş Yazdırma (`Ctrl+P`):** Görsel Sayfa Düzenleme'de aralıkla seçim (`450-460`), `Ctrl+A`, **Tersini Seç**, **Seçilenleri Bırak** ve **Seçilenleri Ayır**; canlı baskı önizlemeli kablolu/USB + ağ yazıcısı + Print to PDF destekli Windows GDI yazdırma penceresi |
 | **v3.5.1** | 2026-12-18 | **Görünür Şerit Ayırıcıları Düzeltmesi:** Windows DPI ölçeklemesinde beyaz zeminle kaybolan `1 px` `CTkFrame` grup ayırıcıları yerel `tk.Frame` dikey çizgilerine geçirilerek `Araçlar / Düzenle & Not / Çizim & Şekil / Sayfa Görünümü / Yapay Zekâ` ve diğer şerit sekmelerindeki ayraçlar netleştirildi |
 | **v3.5.0** | 2026-12-18 | **Arayüz Konforu & Özelleştirme:** Beyaza yakın ferah duvar tonu, **📌 Sabitlenebilir / Kayan Üst Panel (`Ctrl+F1`)**, klasik tek satır **Sade / Standart Görünüm** modu ve daha büyük/uzun açık PDF sekme isimleri |
 | **v3.4.0** | 2026-12-17 | **Kapsamlı Güvenlik, Veri Bütünlüğü & Kararlılık Sürümü:** Sahip-parolalı PDF şifre koruma, sansür/metadata tam yeniden yazım, atomik Farklı Kaydet, zorunlu SHA-256 + ZIP/indirme sınırları ve 3-açılışta otomatik güncelleme kurtarma; API anahtarları için Windows DPAPI şifrelemesi & HTTPS zorlaması; `90°/270°` kaşe yönelimi, kaligrafi CropBox uyumu, döndürülmüş metin/tablo düzeltmeleri, 8+ sayfa OCR Undo, Form XObject geçmişi ve bütçeli `UiDispatcher` |

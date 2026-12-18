@@ -680,6 +680,17 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.line([16, 42, 48, 42], fill="#93C5FD", width=4)
     set_icon("layout_ribbon", im, 18, with_large=True)
 
+    # Yazdır (Lacivert/Camgöbeği Modern Yazıcı)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([18, 8, 46, 22], radius=4, fill="#FFFFFF", outline="#64748B", width=3)
+    d.rounded_rectangle([8, 20, 56, 44], radius=7, fill="#334155", outline="#1E293B", width=3)
+    d.ellipse([44, 26, 50, 32], fill="#38BDF8")
+    d.rounded_rectangle([16, 36, 48, 56], radius=4, fill="#FFFFFF", outline="#0284C7", width=3)
+    d.line([22, 43, 42, 43], fill="#64748B", width=3)
+    d.line([22, 49, 38, 49], fill="#94A3B8", width=3)
+    set_icon("print", im, 18, with_large=True)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

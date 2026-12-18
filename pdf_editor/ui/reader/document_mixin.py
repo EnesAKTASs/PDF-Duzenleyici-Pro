@@ -1227,6 +1227,83 @@ class ReaderDocumentMixin:
             messagebox.showerror("Kayıt Hatası", f"PDF kaydedilirken hata oluştu:\n{e}")
             return False
 
+    def open_print_dialog(self):
+        """Gelişmiş kablolu/ağ yazıcıları ve canlı baskı önizlemeli Yazdır penceresini açar (Ctrl+P)."""
+        if self.doc is None or not self.doc_path:
+            messagebox.showwarning("Uyarı", "Yazdırılacak açık bir PDF belgesi yok.")
+            return None
+
+        if getattr(self, "_print_dialog", None) is not None and self._print_dialog.winfo_exists():
+            try:
+                self._print_dialog.lift()
+                self._print_dialog.focus_force()
+            except Exception:
+                pass
+            return self._print_dialog
+
+        self._save_active_sticky_content_if_open()
+        source_path = self.doc_path
+        owns_temp = False
+        needs_snap = bool(
+            self.has_unsaved_annots
+            or self._sticky_cache
+            or self._fallback_unsaved_tmp
+            or not os.path.exists(self.doc_path)
+        )
+        if needs_snap:
+            fd, snap_path = tempfile.mkstemp(prefix=".pdfprint_", suffix=".pdf")
+            os.close(fd)
+            try:
+                enc_kwargs = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if self._doc_has_encryption(self.doc) else {}
+                self.doc.save(snap_path, garbage=0, **enc_kwargs)
+                if self._sticky_cache:
+                    with self._reopen_doc_with_auth(snap_path) as snap_doc:
+                        flush_sticky_cache_to_doc(snap_doc, snap_doc.page_count, self._sticky_cache)
+                        fd2, snap_path2 = tempfile.mkstemp(prefix=".pdfprint2_", suffix=".pdf")
+                        os.close(fd2)
+                        try:
+                            snap_doc.save(snap_path2, garbage=0, **enc_kwargs)
+                        except Exception:
+                            if os.path.exists(snap_path2):
+                                os.remove(snap_path2)
+                            raise
+                    os.replace(snap_path2, snap_path)
+                source_path = snap_path
+                owns_temp = True
+            except Exception as err:
+                if os.path.exists(snap_path):
+                    try:
+                        os.remove(snap_path)
+                    except Exception:
+                        pass
+                messagebox.showerror("Yazdırma Hatası", f"Yazdırma kopyası hazırlanamadı:\n{err}")
+                return None
+
+        try:
+            dlg = PrintDialog(
+                self,
+                source_path,
+                total_pages=self.total_pages,
+                current_page_idx=self.current_page,
+                display_title=os.path.basename(self.doc_path),
+                password=self._doc_password,
+                owns_temp_pdf=owns_temp,
+                on_print_finished=lambda summary: (
+                    self.status_label.configure(text=summary) if self.winfo_exists() else None
+                ),
+            )
+        except Exception as err:
+            if owns_temp and os.path.exists(source_path):
+                try:
+                    os.remove(source_path)
+                except Exception:
+                    pass
+            messagebox.showerror("Yazdırma Hatası", f"Yazdırma penceresi açılamadı:\n{err}")
+            return None
+
+        self._print_dialog = dlg
+        return dlg
+
     def _on_app_close(self):
         for tid in list(self._tab_order):
             is_act = tid == self._active_tab_id
@@ -1253,6 +1330,16 @@ class ReaderDocumentMixin:
         self._cancel_active_translation()
         self._cancel_active_ocr()
         shutdown_ocr_daemon()
+        if getattr(self, "_print_dialog", None) is not None:
+            try:
+                if self._print_dialog.winfo_exists():
+                    if self._print_dialog._is_printing and self._print_dialog._cancel_event is not None:
+                        self._print_dialog._close_after_print = True
+                        self._print_dialog._cancel_event.set()
+                    self._print_dialog._finish_destroy()
+            except Exception:
+                pass
+            self._print_dialog = None
         if getattr(self, "_tts_engine", None) is not None:
             try:
                 self._tts_engine.shutdown()

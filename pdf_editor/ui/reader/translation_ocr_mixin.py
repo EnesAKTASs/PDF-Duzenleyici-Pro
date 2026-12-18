@@ -1243,6 +1243,7 @@ class ReaderTranslationOcrMixin:
 
         _bind_ctrl("o", self.open_pdf_dialog)
         _bind_ctrl("s", self.save_pdf_inplace)
+        _bind_ctrl("p", self.open_print_dialog)
         self.bind("<Control-Shift-S>", lambda _e: self.save_pdf_as())
         self.bind("<Control-Shift-s>", lambda _e: self.save_pdf_as())
         _bind_ctrl("f", self.open_find_bar)

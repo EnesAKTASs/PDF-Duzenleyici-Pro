@@ -55,14 +55,29 @@ def detect_blank_pages(pdf_path: str, pages_data: list[dict], password: str | No
 
 
 def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict], password: str | None = None):
-    """Yeniden sıralanmış ve döndürülmüş sayfaları yeni bir PDF dosyasına kaydeder."""
-    with open_pdf_checked(src_path, password=password) as doc:
-        doc.select([p["orig_idx"] for p in pages_data])
-        for page, p_info in zip(doc, pages_data):
-            if p_info["rotation"]:
-                page.set_rotation((page.rotation + p_info["rotation"]) % 360)
-        enc_kw = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if password else {}
-        doc.save(out_path, garbage=4, deflate=True, use_objstms=True, **enc_kw)
+    """Yeniden sıralanmış ve döndürülmüş sayfaları atomik olarak yeni bir PDF dosyasına kaydeder."""
+    import tempfile
+
+    out_dir = os.path.dirname(os.path.abspath(out_path)) or "."
+    os.makedirs(out_dir, exist_ok=True)
+    fd, tmp_out = tempfile.mkstemp(prefix=".arr_", suffix=".pdf", dir=out_dir)
+    os.close(fd)
+    try:
+        with open_pdf_checked(src_path, password=password) as doc:
+            doc.select([p["orig_idx"] for p in pages_data])
+            for page, p_info in zip(doc, pages_data):
+                if p_info["rotation"]:
+                    page.set_rotation((page.rotation + p_info["rotation"]) % 360)
+            enc_kw = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if password else {}
+            doc.save(tmp_out, garbage=4, deflate=True, use_objstms=True, **enc_kw)
+        os.replace(tmp_out, out_path)
+    except Exception:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except Exception:
+                pass
+        raise
 
 
 def merge_pdfs(src_paths: list[str], out_path: str):

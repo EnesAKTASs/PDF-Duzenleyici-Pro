@@ -517,6 +517,9 @@ class ReaderToolbarMixin:
         self.btn_save_as = _make_menu_row(
             "Farklı Kaydet", "save_as", self.save_pdf_as, shortcut="Ctrl+Shift+S", text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"]
         )
+        self.btn_print_menu = _make_menu_row(
+            "Yazdır", "print", self.open_print_dialog, shortcut="Ctrl+P", text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"]
+        )
 
         ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
 
@@ -675,6 +678,10 @@ class ReaderToolbarMixin:
         self._home_snap_btn = self._make_ribbon_big_btn(
             g_nav, "Ekran\nKırp", "snapshot", lambda: self.set_interaction_mode("snapshot"),
             width=62, tooltip="Sayfadan seçilen alanı 300 DPI görüntü olarak panoya kopyala",
+        )
+        self.btn_print_ribbon = self._make_ribbon_big_btn(
+            g_nav, "Yazdır", "print", self.open_print_dialog,
+            width=58, tooltip="Belgeyi kablolu/ağ yazıcısına veya PDF yazıcıya yazdır (Ctrl+P)",
         )
         quick_col = ctk.CTkFrame(g_nav, height=10, fg_color="transparent")
         quick_col.pack(side="left", padx=(2, 1), pady=1)
@@ -1264,8 +1271,9 @@ class ReaderToolbarMixin:
 
         _c_btn("save", self.save_pdf_inplace, "Kaydet (Ctrl+S)")
         _c_btn("save_as", self.save_pdf_as, "Farklı Kaydet (Ctrl+Shift+S)")
+        _c_btn("print", self.open_print_dialog, "Yazdır (Ctrl+P)", width=28)
         _c_sep()
-        _c_btn("cursor", lambda: self.set_interaction_mode("select"), "Metin Seçim Modu", text="Seç", width=54, mode_key="select")
+        _c_btn("cursor", lambda: self.set_interaction_mode("select"), "Metin Seçim Modu", text="Seç", width=50, mode_key="select")
         _c_btn("textbox", lambda: self.set_interaction_mode("freetext"), "Metin Kutusu Ekle", mode_key="freetext")
         _c_btn("sticky", lambda: self.set_interaction_mode("sticky"), "Yapışkan Not Ekle", mode_key="sticky")
         _c_btn("markup_highlight", lambda: self._apply_selection_markup("highlight"), "Seçili Metni Fosforla Vurgula")
@@ -1280,14 +1288,14 @@ class ReaderToolbarMixin:
         _c_btn("rotate", self.rotate_current_view, "90° Sağa Döndür")
         _c_sep()
         _c_btn("tts_read", self.open_read_aloud_bar, "Sesli Oku")
-        _c_btn("translate", self.translate_current_selection, "AI Çevir (Ctrl+T)", text="Çevir", width=62)
+        _c_btn("translate", self.translate_current_selection, "AI Çevir (Ctrl+T)", text="Çevir", width=56)
         _c_sep()
         self.btn_switch_standard_mode = _c_btn(
             "layout_ribbon",
             lambda: self.set_toolbar_mode("standard"),
             "Sekmeli Standart Şerit Görünümüne Geç",
             text="Şerit",
-            width=64,
+            width=58,
         )
 
     def _sync_pin_and_mode_buttons(self):

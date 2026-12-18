@@ -9,6 +9,7 @@ from PIL import Image, ImageTk
 import pymupdf
 
 from pdf_editor.config.theme import COLORS, FONT_FAMILY, TAB_GRID_TITLE
+from pdf_editor.core.header_footer import parse_page_range_spec
 from pdf_editor.core.pdf_helpers import EncryptedPDFError, is_same_path, open_pdf_checked
 from pdf_editor.services.pdf_operations import (
     detect_blank_pages,
@@ -60,11 +61,14 @@ class GridArrangeTab:
         )
         top_bar.grid(row=0, column=0, sticky="ew", padx=10, pady=(6, 8))
 
+        top_row1 = ctk.CTkFrame(top_bar, fg_color="transparent")
+        top_row1.pack(fill="x", padx=8, pady=(6, 4))
+
         ctk.CTkButton(
-            top_bar,
+            top_row1,
             text="PDF Dosyası Seç",
             command=self.select_grid_file,
-            width=140,
+            width=138,
             height=34,
             corner_radius=10,
             font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
@@ -73,22 +77,22 @@ class GridArrangeTab:
             border_width=1,
             border_color=COLORS["peach_border"],
             text_color=COLORS["peach_text"],
-        ).pack(side="left", padx=10, pady=8)
+        ).pack(side="left", padx=(2, 8))
 
         self.grid_file_label = ctk.CTkLabel(
-            top_bar,
+            top_row1,
             text="Henüz bir PDF seçilmedi.",
             font=ctk.CTkFont(family=FONT_FAMILY, size=13),
             text_color=COLORS["text_muted"],
         )
-        self.grid_file_label.pack(side="left", padx=6, pady=8)
+        self.grid_file_label.pack(side="left", padx=4)
 
         self.btn_auto_blank = ctk.CTkButton(
-            top_bar,
+            top_row1,
             text="Boşları Sil",
             command=self.detect_and_delete_blank_pages,
             width=90,
-            height=32,
+            height=31,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             fg_color=COLORS["honey_bg"],
@@ -97,15 +101,15 @@ class GridArrangeTab:
             border_color=COLORS["honey_border"],
             text_color=COLORS["honey_text"],
         )
-        self.btn_auto_blank.pack(side="right", padx=(4, 10), pady=8)
+        self.btn_auto_blank.pack(side="right", padx=(4, 2))
         ModernTooltip(self.btn_auto_blank, "Belgedeki boş/beyaz sayfaları otomatik bulup sorar")
 
         self.btn_reverse = ctk.CTkButton(
-            top_bar,
+            top_row1,
             text="Ters Çevir",
             command=self.reverse_pages_order,
-            width=85,
-            height=32,
+            width=84,
+            height=31,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
             fg_color=COLORS["sand_bg"],
@@ -114,15 +118,138 @@ class GridArrangeTab:
             border_color=COLORS["sand_border"],
             text_color=COLORS["sand_text"],
         )
-        self.btn_reverse.pack(side="right", padx=4, pady=8)
+        self.btn_reverse.pack(side="right", padx=4)
         ModernTooltip(self.btn_reverse, "Sayfa sırasını baştan sona tersine çevirir")
 
+        self.btn_select_all = ctk.CTkButton(
+            top_row1,
+            text="Tümünü Seç",
+            command=self.toggle_select_all,
+            width=102,
+            height=31,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            border_width=1,
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["sand_text"],
+        )
+        self.btn_select_all.pack(side="right", padx=4)
+        ModernTooltip(self.btn_select_all, "Tüm sayfaları seç veya seçimi kaldır (Ctrl+A)")
+
+        self.selection_counter_label = ctk.CTkLabel(
+            top_row1,
+            text="",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            text_color=COLORS["peach_accent"],
+        )
+        self.selection_counter_label.pack(side="right", padx=6)
+
+        tk.Frame(top_bar, height=1, bg=COLORS["border"], bd=0, highlightthickness=0).pack(fill="x", padx=10, pady=(1, 2))
+
+        top_row2 = ctk.CTkFrame(top_bar, fg_color="transparent")
+        top_row2.pack(fill="x", padx=8, pady=(4, 7))
+
+        ctk.CTkLabel(
+            top_row2,
+            text="Sayfa Aralığı:",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            text_color=COLORS["text_main"],
+        ).pack(side="left", padx=(2, 6))
+
+        self.entry_page_range = ctk.CTkEntry(
+            top_row2,
+            width=185,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["input_bg"],
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["text_main"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
+            placeholder_text="Örn: 450-460 veya 1-3, 8",
+        )
+        self.entry_page_range.pack(side="left", padx=(0, 5))
+        self.entry_page_range.bind("<Return>", lambda _e: self.select_page_range_from_entry())
+        ModernTooltip(
+            self.entry_page_range,
+            "Seçmek veya ayırmak istediğiniz sayfa numaralarını girin (örn. 450-460 veya 1-5, 12) ve Enter'a basın",
+        )
+
+        self.btn_select_range = ctk.CTkButton(
+            top_row2,
+            text="Aralığı Seç",
+            command=self.select_page_range_from_entry,
+            width=92,
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["peach_bg"],
+            hover_color=COLORS["peach_hover"],
+            border_width=1,
+            border_color=COLORS["peach_border"],
+            text_color=COLORS["peach_text"],
+        )
+        self.btn_select_range.pack(side="left", padx=(0, 4))
+        ModernTooltip(self.btn_select_range, "Girilen aralıktaki sayfaları otomatik seçer")
+
+        self.btn_invert_selection = ctk.CTkButton(
+            top_row2,
+            text="Tersini Seç",
+            command=self.invert_selection,
+            width=88,
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
+            border_width=1,
+            border_color=COLORS["sand_border"],
+            text_color=COLORS["sand_text"],
+        )
+        self.btn_invert_selection.pack(side="left", padx=(0, 4))
+        ModernTooltip(self.btn_invert_selection, "Seçili olmayan tüm sayfaları işaretler, seçili olanları kaldırır")
+
+        self.btn_export_selected = ctk.CTkButton(
+            top_row2,
+            text="📤 Seçilenleri Ayır",
+            command=self.export_selected_pages_pdf,
+            width=126,
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["sage_bg"],
+            hover_color=COLORS["sage_hover"],
+            border_width=1,
+            border_color=COLORS["sage_border"],
+            text_color=COLORS["sage_text"],
+        )
+        self.btn_export_selected.pack(side="right", padx=(4, 2))
+        ModernTooltip(self.btn_export_selected, "Mevcut listeyi bozmadan yalnızca seçili sayfaları ayrı yeni bir PDF olarak kaydeder")
+
+        self.btn_keep_selected = ctk.CTkButton(
+            top_row2,
+            text="✂ Seçilenleri Bırak",
+            command=self.keep_only_selected_pages,
+            width=128,
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color=COLORS["honey_bg"],
+            hover_color=COLORS["honey_hover"],
+            border_width=1,
+            border_color=COLORS["honey_border"],
+            text_color=COLORS["honey_text"],
+        )
+        self.btn_keep_selected.pack(side="right", padx=4)
+        ModernTooltip(self.btn_keep_selected, "Yalnızca seçilen sayfaları çalışma alanında bırakıp diğer tüm sayfaları kaldırır")
+
         self.btn_batch_delete = ctk.CTkButton(
-            top_bar,
+            top_row2,
             text="✕ Seçilenleri Sil",
             command=self.batch_delete_selected,
-            width=120,
-            height=32,
+            width=116,
+            height=30,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             fg_color=COLORS["rose_bg"],
@@ -131,15 +258,15 @@ class GridArrangeTab:
             border_color=COLORS["rose_border"],
             text_color=COLORS["rose_text"],
         )
-        self.btn_batch_delete.pack(side="right", padx=4, pady=8)
+        self.btn_batch_delete.pack(side="right", padx=4)
         ModernTooltip(self.btn_batch_delete, "Kutucuğu işaretli olan tüm sayfaları tek seferde siler")
 
         self.btn_batch_rotate = ctk.CTkButton(
-            top_bar,
-            text="🔄 Seçilenleri Döndür",
+            top_row2,
+            text="🔄 Döndür",
             command=self.batch_rotate_selected,
-            width=135,
-            height=32,
+            width=82,
+            height=30,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             fg_color=COLORS["sand_bg"],
@@ -148,32 +275,8 @@ class GridArrangeTab:
             border_color=COLORS["sand_border"],
             text_color=COLORS["sand_text"],
         )
-        self.btn_batch_rotate.pack(side="right", padx=4, pady=8)
+        self.btn_batch_rotate.pack(side="right", padx=4)
         ModernTooltip(self.btn_batch_rotate, "Kutucuğu işaretli sayfaların hepsini 90° sağa döndürür")
-
-        self.btn_select_all = ctk.CTkButton(
-            top_bar,
-            text="Tümünü Seç",
-            command=self.toggle_select_all,
-            width=95,
-            height=32,
-            corner_radius=8,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color=COLORS["sand_bg"],
-            hover_color=COLORS["sand_hover"],
-            border_width=1,
-            border_color=COLORS["sand_border"],
-            text_color=COLORS["sand_text"],
-        )
-        self.btn_select_all.pack(side="right", padx=4, pady=8)
-
-        self.selection_counter_label = ctk.CTkLabel(
-            top_bar,
-            text="",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            text_color=COLORS["peach_accent"],
-        )
-        self.selection_counter_label.pack(side="right", padx=8, pady=8)
 
         container_frame = ctk.CTkFrame(
             self.parent,
@@ -200,6 +303,9 @@ class GridArrangeTab:
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         # Yalnızca araçlar penceresi içinde fare tekerleğini dinle (ana okuyucuya karışmaz)
         self.window.bind("<MouseWheel>", self._on_mousewheel, add="+")
+        self.window.bind("<Control-a>", self._on_ctrl_a_key, add="+")
+        self.window.bind("<Control-A>", self._on_ctrl_a_key, add="+")
+        self.window.bind("<Escape>", self._on_grid_escape_key, add="+")
 
         bottom_bar = ctk.CTkFrame(self.parent, fg_color="transparent")
         bottom_bar.grid(row=2, column=0, sticky="ew", padx=10, pady=(8, 4))
@@ -260,12 +366,21 @@ class GridArrangeTab:
         self.initial_pages_state.clear()
         self._thumb_cache.clear()
         self._photo_cache.clear()
-        for btn in (getattr(self, "btn_auto_blank", None), getattr(self, "save_grid_btn", None)):
+        for btn in (
+            getattr(self, "btn_auto_blank", None),
+            getattr(self, "save_grid_btn", None),
+            getattr(self, "btn_export_selected", None),
+        ):
             if btn is not None:
                 try:
                     btn.configure(state="normal")
                 except Exception:
                     pass
+        if hasattr(self, "entry_page_range"):
+            try:
+                self.entry_page_range.delete(0, "end")
+            except Exception:
+                pass
         self.grid_file_label.configure(text="Henüz bir PDF seçilmedi.", text_color=COLORS["text_muted"])
         self._update_selection_counter()
         self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
@@ -473,14 +588,206 @@ class GridArrangeTab:
         self.btn_select_all.configure(text="Seçimi Kaldır" if total > 0 and sel_count == total else "Tümünü Seç")
         self.selection_counter_label.configure(text=f"({sel_count} sayfa seçildi)" if sel_count > 0 else "")
 
+    def select_all_pages(self):
+        if not self.pages_data:
+            return
+        for idx, p in enumerate(self.pages_data):
+            p["selected"] = True
+            self._sync_card_at(idx)
+        self._update_selection_counter()
+        self.set_status(f"Tüm sayfalar seçildi ({len(self.pages_data)} sayfa).")
+
+    def deselect_all_pages(self):
+        if not self.pages_data:
+            return
+        for idx, p in enumerate(self.pages_data):
+            p["selected"] = False
+            self._sync_card_at(idx)
+        self._update_selection_counter()
+        self.set_status("Sayfa seçimi temizlendi.")
+
     def toggle_select_all(self):
         if not self.pages_data:
             return
-        target_state = not all(p.get("selected", False) for p in self.pages_data)
+        if all(p.get("selected", False) for p in self.pages_data):
+            self.deselect_all_pages()
+        else:
+            self.select_all_pages()
+
+    def invert_selection(self):
+        if not self.pages_data:
+            return
         for idx, p in enumerate(self.pages_data):
-            p["selected"] = target_state
+            p["selected"] = not p.get("selected", False)
             self._sync_card_at(idx)
         self._update_selection_counter()
+        cnt = sum(1 for p in self.pages_data if p.get("selected", False))
+        self.set_status(f"Seçim tersine çevrildi ({cnt} sayfa seçili).")
+
+    def _on_ctrl_a_key(self, _event=None):
+        if not self.window.winfo_exists() or self.window.tabview.get() != TAB_GRID_TITLE:
+            return None
+        focus_w = self.window.focus_get()
+        if isinstance(focus_w, (tk.Entry, tk.Text)):
+            return None
+        if self.pages_data:
+            self.select_all_pages()
+            return "break"
+        return None
+
+    def _on_grid_escape_key(self, _event=None):
+        if not self.window.winfo_exists() or self.window.tabview.get() != TAB_GRID_TITLE:
+            return None
+        focus_w = self.window.focus_get()
+        if isinstance(focus_w, (tk.Entry, tk.Text)):
+            return None
+        if any(p.get("selected", False) for p in self.pages_data):
+            self.deselect_all_pages()
+            return "break"
+        return None
+
+    def _scroll_to_card_index(self, idx: int):
+        if not self._card_widgets or not (0 <= idx < len(self._card_widgets)):
+            return
+        try:
+            self.window.update_idletasks()
+            bbox = self.canvas.bbox("all")
+            if not bbox:
+                return
+            total_h = max(1, bbox[3] - bbox[1])
+            card_f = self._card_widgets[idx].get("card_frame")
+            if card_f is not None and card_f.winfo_exists():
+                y_frac = max(0.0, min(1.0, (card_f.winfo_y() - 12) / total_h))
+                self.canvas.yview_moveto(y_frac)
+        except Exception:
+            pass
+
+    def select_page_range_from_entry(self, spec: str | None = None, *, replace_existing: bool = True) -> list[int]:
+        if not self.pages_data:
+            messagebox.showinfo("Bilgi", "Önce bir PDF dosyası yükleyin.")
+            return []
+        raw_spec = (self.entry_page_range.get() if spec is None else spec).strip()
+        if not raw_spec:
+            messagebox.showinfo("Bilgi", "Lütfen '450-460' veya '1-3, 8' gibi bir sayfa aralığı girin.")
+            try:
+                self.entry_page_range.focus_set()
+            except Exception:
+                pass
+            return []
+        total = len(self.pages_data)
+        try:
+            chosen = parse_page_range_spec(raw_spec, total)
+        except ValueError as exc:
+            messagebox.showwarning("Geçersiz Sayfa Aralığı", f"{exc}\n\nÖrnek kullanım: 450-460 veya 1-5, 12, 20-25")
+            return []
+        if not chosen:
+            messagebox.showwarning("Aralık Dışı", f"Girilen aralıkta geçerli sayfa numarası bulunamadı (Mevcut aralık: 1–{total}).")
+            return []
+
+        chosen_set = set(chosen)
+        for idx, p in enumerate(self.pages_data):
+            p["selected"] = (idx in chosen_set) if replace_existing else (p.get("selected", False) or idx in chosen_set)
+            self._sync_card_at(idx)
+        self._update_selection_counter()
+        self._scroll_to_card_index(chosen[0])
+        self.set_status(f"✓ '{raw_spec}' aralığından {len(chosen)} sayfa seçildi.")
+        return chosen
+
+    def keep_only_selected_pages(self, *, silent_confirm: bool = False) -> bool:
+        if self._is_busy_op or self.is_loading_grid:
+            return False
+        if not self.pages_data:
+            return False
+        selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
+        if not selected_indices:
+            messagebox.showinfo(
+                "Bilgi",
+                "Lütfen önce kalmasını istediğiniz sayfaları işaretleyin veya 'Sayfa Aralığı' kutusundan seçin.",
+            )
+            return False
+        if len(selected_indices) >= len(self.pages_data):
+            messagebox.showinfo("Bilgi", "Zaten tüm sayfalar seçili; çıkarılacak başka sayfa yok.")
+            return False
+        drop_cnt = len(self.pages_data) - len(selected_indices)
+        if not silent_confirm:
+            ok = messagebox.askyesno(
+                "Seçilenleri Bırak Onayı",
+                f"Seçili {len(selected_indices)} sayfa korunup geri kalan {drop_cnt} sayfa listeden kaldırılsın mı?\n\n"
+                "(İsterseniz kaynak dosyayı değiştirmeden 'Seçilenleri Ayır' ile ayrı PDF olarak da kaydedebilirsiniz.)",
+            )
+            if not ok:
+                return False
+
+        self.pages_data = [self.pages_data[i] for i in selected_indices]
+        self._prune_unused_caches()
+        self._render_grid_cards()
+        self._update_selection_counter()
+        self.set_status(f"✓ Seçilen {len(self.pages_data)} sayfa bırakıldı, {drop_cnt} sayfa listeden çıkarıldı.")
+        return True
+
+    def export_selected_pages_pdf(self, out_path: str | None = None, *, silent_done: bool = False):
+        if self._is_busy_op or self.is_loading_grid:
+            return
+        if not self.grid_file_path or not self.pages_data:
+            messagebox.showwarning("Uyarı", "Önce bir PDF dosyası yükleyin.")
+            return
+        selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
+        if not selected_indices:
+            messagebox.showinfo(
+                "Bilgi",
+                "Lütfen önce ayrı PDF'e aktarmak istediğiniz sayfaları seçin (veya Sayfa Aralığı kutusunu kullanın).",
+            )
+            return
+
+        if out_path is None:
+            base_name = os.path.splitext(os.path.basename(self.grid_file_path))[0]
+            out_path = filedialog.asksaveasfilename(
+                title="Seçilen Sayfaları Ayrı PDF Olarak Kaydet",
+                defaultextension=".pdf",
+                initialfile=f"{base_name}_secili_{len(selected_indices)}sayfa.pdf",
+                filetypes=[("PDF Dosyaları", "*.pdf")],
+            )
+        if not out_path:
+            return
+        if is_same_path(out_path, self.grid_file_path):
+            messagebox.showerror("Hata", "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.")
+            return
+
+        src_path = self.grid_file_path
+        src_pw = self._grid_password
+        snapshot_pages = [dict(self.pages_data[i]) for i in selected_indices]
+        gen = self._grid_load_gen
+        self._is_busy_op = True
+        self.btn_export_selected.configure(state="disabled")
+        self.save_grid_btn.configure(state="disabled")
+        self.set_status(f"Seçili {len(snapshot_pages)} sayfa ayrı PDF olarak hazırlanıyor...")
+        self.window.dispatcher.begin_work()
+
+        def worker():
+            try:
+                save_arranged_pdf(src_path, out_path, snapshot_pages, password=src_pw)
+                self.window.dispatcher.post(self._on_export_selected_done, gen, True, out_path, len(snapshot_pages), "", silent_done)
+            except Exception as exc:
+                self.window.dispatcher.post(self._on_export_selected_done, gen, False, out_path, len(snapshot_pages), str(exc), silent_done)
+            finally:
+                self.window.dispatcher.post(self.window.dispatcher.end_work)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_export_selected_done(self, gen: int, ok: bool, out_path: str, page_cnt: int, err_msg: str, silent_done: bool):
+        if not self.window.winfo_exists() or gen != self._grid_load_gen:
+            return
+        self._is_busy_op = False
+        self.btn_export_selected.configure(state="normal")
+        self.save_grid_btn.configure(state="normal")
+        if ok:
+            self.set_status(f"✓ Seçilen {page_cnt} sayfa kaydedildi: {os.path.basename(out_path)}")
+            if not silent_done:
+                messagebox.showinfo("Başarılı", f"Seçilen {page_cnt} sayfa ayrı PDF olarak kaydedildi!\n\nDosya:\n{out_path}")
+        else:
+            self.set_status("Seçili sayfaları dışa aktarma başarısız.")
+            if not silent_done:
+                messagebox.showerror("Hata", f"Seçilen sayfalar kaydedilirken hata oluştu:\n{err_msg}")
 
     def batch_rotate_selected(self):
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
@@ -491,7 +798,7 @@ class GridArrangeTab:
             self.rotate_page(idx)
         self.set_status(f"✓ Seçilen {len(selected_indices)} sayfa 90° döndürüldü.")
 
-    def batch_delete_selected(self):
+    def batch_delete_selected(self, *, silent_confirm: bool = False):
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
         if not selected_indices:
             messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek silmek istediğiniz sayfaları seçin.")
@@ -499,7 +806,7 @@ class GridArrangeTab:
         if len(selected_indices) >= len(self.pages_data):
             messagebox.showwarning("Uyarı", "Tüm sayfaları silemezsiniz. En az bir sayfa kalmalıdır.")
             return
-        if not messagebox.askyesno("Toplu Silme Onayı", f"Seçilen {len(selected_indices)} adet sayfa silinsin mi?"):
+        if not silent_confirm and not messagebox.askyesno("Toplu Silme Onayı", f"Seçilen {len(selected_indices)} adet sayfa silinsin mi?"):
             return
         for idx in reversed(selected_indices):
             del self.pages_data[idx]
@@ -868,6 +1175,7 @@ class GridArrangeTab:
         gen = self._grid_load_gen
         self._is_busy_op = True
         self.save_grid_btn.configure(state="disabled")
+        self.btn_export_selected.configure(state="disabled")
         self.set_status("Yeni PDF oluşturuluyor, lütfen bekleyin...")
         self.window.dispatcher.begin_work()
 
@@ -887,6 +1195,7 @@ class GridArrangeTab:
             return
         self._is_busy_op = False
         self.save_grid_btn.configure(state="normal")
+        self.btn_export_selected.configure(state="normal")
         if ok:
             self.initial_pages_state = [dict(p) for p in saved_snapshot]
             self.set_status(f"✓ Başarıyla kaydedildi: {os.path.basename(out_path)}")
