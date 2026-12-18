@@ -1392,6 +1392,16 @@ class ReaderTranslationOcrMixin:
     def open_pdf_tools_window(self, auto_ask: bool = True):
         from pdf_editor.ui.tools.window import PDFToolsWindow
 
+        existing = self.tools_window
+        if existing is not None and existing.winfo_exists():
+            if (
+                existing.state() == "withdrawn"
+                and getattr(existing, "_theme_key", None) != getattr(self, "app_ui_theme", "cream")
+                and not existing._has_background_work()
+            ):
+                existing.shutdown_destroy()
+                self.tools_window = None
+
         created_new = self.tools_window is None or not self.tools_window.winfo_exists()
         if created_new:
             self.tools_window = PDFToolsWindow(self)

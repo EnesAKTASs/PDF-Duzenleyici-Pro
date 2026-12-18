@@ -1,7 +1,9 @@
 """Sayfa düzenleme, birleştirme, sıkıştırma, filigran ve küçük resim oluşturma servisleri."""
 
+from contextlib import contextmanager
 import math
 import os
+import tempfile
 from PIL import Image
 import pymupdf
 
@@ -54,22 +56,15 @@ def detect_blank_pages(pdf_path: str, pages_data: list[dict], password: str | No
     return blank_indices
 
 
-def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict], password: str | None = None):
-    """Yeniden sıralanmış ve döndürülmüş sayfaları atomik olarak yeni bir PDF dosyasına kaydeder."""
-    import tempfile
-
+@contextmanager
+def _atomic_pdf_output(out_path: str, prefix: str = ".pdfop_"):
+    """Çıktı PDF dosyasını önce hedef klasörde geçici dosyaya yazıp tamamlandığında atomik olarak taşır."""
     out_dir = os.path.dirname(os.path.abspath(out_path)) or "."
     os.makedirs(out_dir, exist_ok=True)
-    fd, tmp_out = tempfile.mkstemp(prefix=".arr_", suffix=".pdf", dir=out_dir)
+    fd, tmp_out = tempfile.mkstemp(prefix=prefix, suffix=".pdf", dir=out_dir)
     os.close(fd)
     try:
-        with open_pdf_checked(src_path, password=password) as doc:
-            doc.select([p["orig_idx"] for p in pages_data])
-            for page, p_info in zip(doc, pages_data):
-                if p_info["rotation"]:
-                    page.set_rotation((page.rotation + p_info["rotation"]) % 360)
-            enc_kw = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if password else {}
-            doc.save(tmp_out, garbage=4, deflate=True, use_objstms=True, **enc_kw)
+        yield tmp_out
         os.replace(tmp_out, out_path)
     except Exception:
         if os.path.exists(tmp_out):
@@ -80,41 +75,55 @@ def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict], pass
         raise
 
 
+def save_arranged_pdf(src_path: str, out_path: str, pages_data: list[dict], password: str | None = None):
+    """Yeniden sıralanmış ve döndürülmüş sayfaları atomik olarak yeni bir PDF dosyasına kaydeder."""
+    with _atomic_pdf_output(out_path, prefix=".arr_") as tmp_out:
+        with open_pdf_checked(src_path, password=password) as doc:
+            doc.select([p["orig_idx"] for p in pages_data])
+            for page, p_info in zip(doc, pages_data):
+                if p_info["rotation"]:
+                    page.set_rotation((page.rotation + p_info["rotation"]) % 360)
+            enc_kw = {"encryption": pymupdf.PDF_ENCRYPT_KEEP} if password else {}
+            doc.save(tmp_out, garbage=4, deflate=True, use_objstms=True, **enc_kw)
+
+
 def merge_pdfs(src_paths: list[str], out_path: str):
-    """Birden fazla PDF dosyasını sırayla tek bir PDF dosyasında birleştirir."""
-    with pymupdf.open() as merged:
-        for path in src_paths:
-            with open_pdf_checked(path) as src:
-                merged.insert_pdf(src)
-        merged.save(out_path, garbage=4, deflate=True, use_objstms=True)
+    """Birden fazla PDF dosyasını sırayla tek bir PDF dosyasında atomik olarak birleştirir."""
+    with _atomic_pdf_output(out_path, prefix=".mrg_") as tmp_out:
+        with pymupdf.open() as merged:
+            for path in src_paths:
+                with open_pdf_checked(path) as src:
+                    merged.insert_pdf(src)
+            merged.save(tmp_out, garbage=4, deflate=True, use_objstms=True)
 
 
 def compress_pdf(src_path: str, out_path: str, level: str, to_gray: bool = False) -> int:
     """
-    PDF dosyasını seçilen sıkıştırma seviyesine göre küçültüp kaydeder
+    PDF dosyasını seçilen sıkıştırma seviyesine göre atomik olarak küçültüp kaydeder
     ve çıktı dosyasının bayt boyutunu döndürür.
     """
-    with open_pdf_checked(src_path) as doc:
-        if level != "lossless":
-            dpi_thresh, dpi_targ, qual = COMPRESS_PRESETS[level]
-            doc.rewrite_images(
-                dpi_threshold=dpi_thresh,
-                dpi_target=dpi_targ,
-                quality=qual,
-                set_to_gray=to_gray,
+    with _atomic_pdf_output(out_path, prefix=".cmp_") as tmp_out:
+        with open_pdf_checked(src_path) as doc:
+            if level != "lossless":
+                dpi_thresh, dpi_targ, qual = COMPRESS_PRESETS[level]
+                doc.rewrite_images(
+                    dpi_threshold=dpi_thresh,
+                    dpi_target=dpi_targ,
+                    quality=qual,
+                    set_to_gray=to_gray,
+                )
+            try:
+                doc.subset_fonts()
+            except Exception:
+                pass
+            doc.save(
+                tmp_out,
+                garbage=4,
+                deflate=True,
+                deflate_images=True,
+                deflate_fonts=True,
+                use_objstms=True,
             )
-        try:
-            doc.subset_fonts()
-        except Exception:
-            pass
-        doc.save(
-            out_path,
-            garbage=4,
-            deflate=True,
-            deflate_images=True,
-            deflate_fonts=True,
-            use_objstms=True,
-        )
     return os.path.getsize(out_path)
 
 
@@ -175,39 +184,40 @@ def apply_watermark(
     fontname_to_use = "wm_unicode_font" if ttf_bytes else base14_name
     matrix = pymupdf.Matrix(45)
 
-    with open_pdf_checked(src_path) as doc:
-        for page in doc:
-            rect = page.rect
-            fontsize = fixed_size if fixed_size else max(28, int(min(rect.width, rect.height) / 7))
-            text_len = font.text_length(wm_text, fontsize=fontsize)
-            if not fixed_size:
-                max_diag_span = math.hypot(rect.width, rect.height) * 0.78
-                if text_len > max_diag_span > 0:
-                    fontsize = max(14, int(fontsize * (max_diag_span / text_len)))
-                    text_len = font.text_length(wm_text, fontsize=fontsize)
+    with _atomic_pdf_output(out_path, prefix=".wmk_") as tmp_out:
+        with open_pdf_checked(src_path) as doc:
+            for page in doc:
+                rect = page.rect
+                fontsize = fixed_size if fixed_size else max(28, int(min(rect.width, rect.height) / 7))
+                text_len = font.text_length(wm_text, fontsize=fontsize)
+                if not fixed_size:
+                    max_diag_span = math.hypot(rect.width, rect.height) * 0.78
+                    if text_len > max_diag_span > 0:
+                        fontsize = max(14, int(fontsize * (max_diag_span / text_len)))
+                        text_len = font.text_length(wm_text, fontsize=fontsize)
 
-            center = pymupdf.Point(rect.width / 2, rect.height / 2)
-            # morph=(center, matrix) metni center etrafında 45° döndürdüğünden,
-            # p0 dönüşüm öncesi yatay hizalı (center etrafında ortalanmış) verilmelidir.
-            p0 = pymupdf.Point(center.x - text_len / 2, center.y + fontsize / 3)
+                center = pymupdf.Point(rect.width / 2, rect.height / 2)
+                # morph=(center, matrix) metni center etrafında 45° döndürdüğünden,
+                # p0 dönüşüm öncesi yatay hizalı (center etrafında ortalanmış) verilmelidir.
+                p0 = pymupdf.Point(center.x - text_len / 2, center.y + fontsize / 3)
+
+                if ttf_bytes:
+                    page.insert_font(fontname=fontname_to_use, fontbuffer=ttf_bytes)
+
+                page.insert_text(
+                    p0,
+                    wm_text,
+                    fontsize=fontsize,
+                    fontname=fontname_to_use,
+                    color=chosen_color,
+                    fill_opacity=opacity,
+                    morph=(center, matrix),
+                )
 
             if ttf_bytes:
-                page.insert_font(fontname=fontname_to_use, fontbuffer=ttf_bytes)
+                try:
+                    doc.subset_fonts()
+                except Exception:
+                    pass
 
-            page.insert_text(
-                p0,
-                wm_text,
-                fontsize=fontsize,
-                fontname=fontname_to_use,
-                color=chosen_color,
-                fill_opacity=opacity,
-                morph=(center, matrix),
-            )
-
-        if ttf_bytes:
-            try:
-                doc.subset_fonts()
-            except Exception:
-                pass
-
-        doc.save(out_path, garbage=4, deflate=True, use_objstms=True)
+            doc.save(tmp_out, garbage=4, deflate=True, use_objstms=True)

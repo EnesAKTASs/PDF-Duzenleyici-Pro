@@ -42,9 +42,14 @@ class GridArrangeTab:
         self._thumb_cache: dict[int, Image.Image] = {}
         self._photo_cache: dict[tuple[int, int], ImageTk.PhotoImage] = {}
         self._card_widgets: list[dict] = []
+        self._card_pool: list[dict] = []
         self._resize_job: str | None = None
         self._card_batch_job: str | None = None
         self._is_busy_op: bool = False
+        self._wheel_accum: float = 0.0
+        self._empty_state_lbl: tk.Label | None = None
+        self._shared_tip_win: tk.Toplevel | None = None
+        self._shared_tip_job: str | None = None
 
         self._build_ui()
 
@@ -385,17 +390,84 @@ class GridArrangeTab:
         self._update_selection_counter()
         self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
 
-    def cleanup(self):
+    def _bind_card_tip(self, widget, text: str):
+        widget.bind("<Enter>", lambda _e, w=widget, t=text: self._schedule_card_tip(w, t), add="+")
+        widget.bind("<Leave>", lambda _e: self._hide_card_tip(), add="+")
+        widget.bind("<ButtonPress>", lambda _e: self._hide_card_tip(), add="+")
+
+    def _schedule_card_tip(self, widget, text: str):
+        self._hide_card_tip()
+        try:
+            self._shared_tip_job = self.window.after(420, lambda w=widget, t=text: self._show_card_tip(w, t))
+        except Exception:
+            self._shared_tip_job = None
+
+    def _show_card_tip(self, widget, text: str):
+        self._shared_tip_job = None
+        try:
+            if not self.window.winfo_exists() or not widget.winfo_exists() or not widget.winfo_viewable():
+                return
+            tw = tk.Toplevel(self.window)
+            tw.wm_overrideredirect(True)
+            tw.wm_attributes("-topmost", True)
+            lbl = tk.Label(
+                tw,
+                text=text,
+                justify="left",
+                bg="#1E293B",
+                fg="#FFFFFF",
+                relief="flat",
+                bd=0,
+                font=(FONT_FAMILY, 9),
+                padx=8,
+                pady=4,
+            )
+            lbl.pack()
+            x = widget.winfo_rootx() + 8
+            y = widget.winfo_rooty() + widget.winfo_height() + 5
+            tw.wm_geometry(f"+{max(4, x)}+{max(4, y)}")
+            self._shared_tip_win = tw
+        except Exception:
+            self._shared_tip_win = None
+
+    def _hide_card_tip(self):
+        if self._shared_tip_job is not None:
+            try:
+                self.window.after_cancel(self._shared_tip_job)
+            except Exception:
+                pass
+            self._shared_tip_job = None
+        if self._shared_tip_win is not None:
+            try:
+                self._shared_tip_win.destroy()
+            except Exception:
+                pass
+            self._shared_tip_win = None
+
+    def pause_ui(self):
+        """Pencere gizlenirken (withdraw) geçici önizleme ve ipucu pencerelerini anında kapatır."""
+        self._cancel_hover_timer()
+        self._close_preview_popup()
+        self._hide_card_tip()
+
+    def cleanup(self, *, for_destroy: bool = False):
         self._grid_load_gen += 1
         self._cancel_card_batch()
         self._cancel_hover_timer()
         self._close_preview_popup()
+        self._hide_card_tip()
         if self._resize_job is not None:
             try:
                 self.window.after_cancel(self._resize_job)
             except Exception:
                 pass
             self._resize_job = None
+        if for_destroy:
+            try:
+                self.grid_inner_frame.unbind("<Configure>")
+                self.canvas.unbind("<Configure>")
+            except Exception:
+                pass
 
     def _on_inner_frame_configure(self, _event=None):
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
@@ -416,7 +488,7 @@ class GridArrangeTab:
             self._render_grid_cards()
 
     def _on_mousewheel(self, event):
-        if not self.window.winfo_exists():
+        if not self.window.winfo_exists() or not self.window.winfo_viewable():
             return
         if self.window.tabview.get() != TAB_GRID_TITLE:
             return
@@ -426,14 +498,51 @@ class GridArrangeTab:
             rw = self.canvas.winfo_width()
             rh = self.canvas.winfo_height()
             if rx <= event.x_root <= rx + rw and ry <= event.y_root <= ry + rh:
-                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                self._wheel_accum += float(event.delta)
+                steps = int(self._wheel_accum / 120.0)
+                if steps != 0:
+                    self._wheel_accum -= steps * 120.0
+                    self.canvas.yview_scroll(-steps, "units")
         except Exception:
             pass
 
+    def _park_card_to_pool(self, card_ref: dict):
+        try:
+            card_ref["card_frame"].grid_forget()
+            card_ref["img_label"].configure(image="")
+            card_ref["img_label"].image = None
+        except Exception:
+            return
+        card_ref["grid_rc"] = None
+        self._card_pool.append(card_ref)
+
+    def _clear_all_card_widgets_fast(self):
+        self._hide_card_tip()
+        if self._empty_state_lbl is not None:
+            try:
+                self._empty_state_lbl.destroy()
+            except Exception:
+                pass
+            self._empty_state_lbl = None
+        if not self._card_widgets:
+            return
+        try:
+            self.grid_inner_frame.unbind("<Configure>")
+        except Exception:
+            pass
+        try:
+            for ref in reversed(self._card_widgets):
+                self._park_card_to_pool(ref)
+            self._card_widgets.clear()
+        finally:
+            try:
+                self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
+            except Exception:
+                pass
+
     def _show_grid_empty_state(self, msg: str):
-        for w in self.grid_inner_frame.winfo_children():
-            w.destroy()
-        self._card_widgets.clear()
+        self._clear_all_card_widgets_fast()
+        self.grid_inner_frame.grid_columnconfigure(0, weight=1)
         lbl = tk.Label(
             self.grid_inner_frame,
             text=msg,
@@ -441,7 +550,8 @@ class GridArrangeTab:
             bg=COLORS["bg_surface"],
             fg=COLORS["text_muted"],
         )
-        lbl.pack(pady=100)
+        lbl.grid(row=0, column=0, columnspan=max(1, self._last_cols), pady=100)
+        self._empty_state_lbl = lbl
         self._on_inner_frame_configure()
 
     def load_pdf_from_path(self, path: str, password: str | None = None) -> bool:
@@ -493,7 +603,7 @@ class GridArrangeTab:
             self.load_pdf_from_path(path)
 
     def _start_async_grid_load(self):
-        self.set_status("Sayfalar taranıyor, lütfen bekleyin...")
+        self.set_status("Sayfalar hazırlanıyor...")
         self.is_loading_grid = True
         self._grid_load_gen += 1
         gen = self._grid_load_gen
@@ -501,20 +611,40 @@ class GridArrangeTab:
         src_pw = self._grid_password
         page_count = len(self.pages_data)
 
+        self._cancel_card_batch()
+        self._thumb_cache.clear()
+        self._photo_cache.clear()
         self._show_grid_empty_state("Sayfalar yükleniyor...")
         self.window.dispatcher.begin_work()
 
         def loader():
             try:
-                loaded_thumbs: dict[int, Image.Image] = {}
+                first_batch_n = 24
+                next_batch_n = 40
+                chunk: dict[int, Image.Image] = {}
+                is_first = True
                 with pymupdf.open(src_path) as doc:
                     if doc.needs_pass and src_pw:
                         doc.authenticate(src_pw)
+                    if page_count == 0:
+                        self.window.dispatcher.post(self._on_async_grid_chunk, gen, {}, True, True)
+                        return
                     for i in range(page_count):
                         if gen != self._grid_load_gen:
                             return
-                        loaded_thumbs[i] = render_page_thumbnail_pil(doc[i], dpi=50, max_size=(160, 160))
-                self.window.dispatcher.post(self._on_async_grid_loaded, gen, loaded_thumbs)
+                        chunk[i] = render_page_thumbnail_pil(doc[i], dpi=44, max_size=(156, 156))
+                        target_n = first_batch_n if is_first else next_batch_n
+                        is_last_page = (i + 1) >= page_count
+                        if len(chunk) >= target_n or is_last_page:
+                            self.window.dispatcher.post(
+                                self._on_async_grid_chunk,
+                                gen,
+                                chunk,
+                                is_first,
+                                is_last_page,
+                            )
+                            chunk = {}
+                            is_first = False
             except Exception as e:
                 err = str(e)
                 self.window.dispatcher.post(self._on_async_grid_error, gen, err)
@@ -523,18 +653,61 @@ class GridArrangeTab:
 
         threading.Thread(target=loader, daemon=True).start()
 
-    def _on_async_grid_loaded(self, gen: int, loaded_thumbs: dict[int, Image.Image]):
+    def _on_async_grid_chunk(
+        self,
+        gen: int,
+        chunk_thumbs: dict[int, Image.Image],
+        is_first: bool,
+        is_final: bool,
+    ):
         if gen != self._grid_load_gen or not self.window.winfo_exists():
             return
-        self._thumb_cache = loaded_thumbs
+        self._thumb_cache.update(chunk_thumbs)
 
-        def _finish_load():
-            self.is_loading_grid = False
-            self.set_status(
-                f"✓ {len(self.pages_data)} sayfa hazır. Farenin tekerleğiyle kaydırabilir veya kutucuklarla toplu seçim yapabilirsiniz."
-            )
+        if is_first:
+            if self._empty_state_lbl is not None:
+                try:
+                    self._empty_state_lbl.destroy()
+                except Exception:
+                    pass
+                self._empty_state_lbl = None
+            cols = self._last_cols
+            for c in range(max(cols, self._rendered_cols)):
+                self.grid_inner_frame.grid_columnconfigure(c, weight=1 if c < cols else 0)
+            self._rendered_cols = cols
 
-        self._render_grid_cards(on_complete=_finish_load)
+        ready_upto = min(len(self.pages_data), len(self._thumb_cache))
+        cur_built = len(self._card_widgets)
+        cols = self._last_cols
+        if ready_upto > cur_built:
+            try:
+                self.grid_inner_frame.unbind("<Configure>")
+            except Exception:
+                pass
+            try:
+                for idx in range(cur_built, ready_upto):
+                    self._build_single_card(idx, self.pages_data[idx], cols)
+            finally:
+                try:
+                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
+                except Exception:
+                    pass
+            self._on_inner_frame_configure()
+
+        if is_final:
+            # Eksik kalan kart varsa tamamla ve yükleme bayrağını kapat
+            if len(self._card_widgets) < len(self.pages_data):
+                self._render_grid_cards(on_complete=self._mark_grid_load_finished)
+            else:
+                self._mark_grid_load_finished()
+        else:
+            self.set_status(f"Sayfalar yükleniyor... ({len(self._card_widgets)} / {len(self.pages_data)})")
+
+    def _mark_grid_load_finished(self):
+        self.is_loading_grid = False
+        self.set_status(
+            f"✓ {len(self.pages_data)} sayfa hazır. Farenin tekerleğiyle kaydırabilir veya kutucuklarla toplu seçim yapabilirsiniz."
+        )
 
     def _on_async_grid_error(self, gen: int, err: str):
         if gen != self._grid_load_gen or not self.window.winfo_exists():
@@ -818,9 +991,19 @@ class GridArrangeTab:
     def _build_single_card(self, current_idx: int, p_info: dict, cols: int):
         r = current_idx // cols
         c = current_idx % cols
+        if self._card_pool:
+            card_ref = self._card_pool.pop()
+            card_ref["idx"] = current_idx
+            card_ref["grid_rc"] = (r, c)
+            card_ref["card_frame"].grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
+            self._card_widgets.append(card_ref)
+            self._sync_card_at(current_idx)
+            return
+
         is_sel = p_info.get("selected", False)
         border_c = COLORS["peach_accent"] if is_sel else COLORS["border"]
         bd_width = 2 if is_sel else 1
+        card_ref: dict = {"idx": current_idx, "grid_rc": (r, c)}
 
         card = tk.Frame(
             self.grid_inner_frame,
@@ -847,10 +1030,10 @@ class GridArrangeTab:
             padx=2,
             pady=0,
             cursor="hand2",
-            command=lambda i=current_idx: self._toggle_page_select(i),
+            command=lambda ref=card_ref: self._toggle_page_select(ref["idx"]),
         )
         btn_chk.pack(side="left")
-        ModernTooltip(btn_chk, "Bu sayfayı toplu işlem için seç / kaldır")
+        self._bind_card_tip(btn_chk, "Bu sayfayı toplu işlem için seç / kaldır")
 
         btn_rot = tk.Button(
             top_bar,
@@ -858,14 +1041,15 @@ class GridArrangeTab:
             font=(FONT_FAMILY, 9),
             bg=COLORS["sand_bg"],
             activebackground=COLORS["sand_hover"],
+            fg=COLORS["sand_text"],
             bd=0,
             padx=4,
             pady=1,
             cursor="hand2",
-            command=lambda i=current_idx: self.rotate_page(i),
+            command=lambda ref=card_ref: self.rotate_page(ref["idx"]),
         )
         btn_rot.pack(side="left", padx=(3, 0))
-        ModernTooltip(btn_rot, "90° Sağa Döndür")
+        self._bind_card_tip(btn_rot, "90° Sağa Döndür")
 
         lbl_no = tk.Label(
             top_bar,
@@ -887,18 +1071,18 @@ class GridArrangeTab:
             padx=4,
             pady=0,
             cursor="hand2",
-            command=lambda i=current_idx: self.delete_single_page(i),
+            command=lambda ref=card_ref: self.delete_single_page(ref["idx"]),
         )
         btn_del.pack(side="right")
-        ModernTooltip(btn_del, "Bu Sayfayı Sil")
+        self._bind_card_tip(btn_del, "Bu Sayfayı Sil")
 
         photo = self._get_photo_image(p_info["orig_idx"], p_info["rotation"])
         img_label = tk.Label(card, image=photo, bg=COLORS["bg_card"], cursor="hand2")
         img_label.image = photo
         img_label.pack(expand=True, padx=6, pady=4)
 
-        img_label.bind("<Button-1>", lambda _e, idx=current_idx: self._toggle_page_select(idx))
-        img_label.bind("<Enter>", lambda _e, idx=current_idx: self._on_card_hover_enter(idx))
+        img_label.bind("<Button-1>", lambda _e, ref=card_ref: self._toggle_page_select(ref["idx"]))
+        img_label.bind("<Enter>", lambda _e, ref=card_ref: self._on_card_hover_enter(ref["idx"]))
         img_label.bind("<Leave>", lambda _e: self._on_card_hover_leave())
 
         nav_bar = tk.Frame(card, bg=COLORS["bg_card"])
@@ -910,14 +1094,15 @@ class GridArrangeTab:
             font=(FONT_FAMILY, 9),
             bg=COLORS["sand_bg"],
             activebackground=COLORS["sand_hover"],
+            fg=COLORS["sand_text"],
             bd=0,
             padx=8,
             pady=1,
             cursor="hand2",
-            command=lambda i=current_idx: self.move_page_left(i),
+            command=lambda ref=card_ref: self.move_page_left(ref["idx"]),
         )
         btn_left.pack(side="left")
-        ModernTooltip(btn_left, "Sola / Başa Kaydır")
+        self._bind_card_tip(btn_left, "Sola / Başa Kaydır")
 
         rot_str = f"{p_info['rotation']}°" if p_info["rotation"] != 0 else ""
         lbl_rot = tk.Label(
@@ -935,33 +1120,41 @@ class GridArrangeTab:
             font=(FONT_FAMILY, 9),
             bg=COLORS["sand_bg"],
             activebackground=COLORS["sand_hover"],
+            fg=COLORS["sand_text"],
             bd=0,
             padx=8,
             pady=1,
             cursor="hand2",
-            command=lambda i=current_idx: self.move_page_right(i),
+            command=lambda ref=card_ref: self.move_page_right(ref["idx"]),
         )
         btn_right.pack(side="right")
-        ModernTooltip(btn_right, "Sağa / Sona Kaydır")
+        self._bind_card_tip(btn_right, "Sağa / Sona Kaydır")
 
-        self._card_widgets.append({
+        card_ref.update({
             "card_frame": card,
             "chk_btn": btn_chk,
             "img_label": img_label,
             "lbl_no": lbl_no,
             "lbl_rot": lbl_rot,
         })
+        self._card_widgets.append(card_ref)
 
     def _render_grid_cards(self, on_complete=None):
+        """Mevcut kart widget'larını yıkmadan yerinde günceller; yalnızca fark kadar kart ekler veya kırpar."""
         self._cancel_card_batch()
-        for w in self.grid_inner_frame.winfo_children():
-            w.destroy()
-        self._card_widgets.clear()
+        self._hide_card_tip()
         if not self.pages_data:
             self._show_grid_empty_state("Hiç sayfa kalmadı.")
             if on_complete is not None:
                 on_complete()
             return
+
+        if self._empty_state_lbl is not None:
+            try:
+                self._empty_state_lbl.destroy()
+            except Exception:
+                pass
+            self._empty_state_lbl = None
 
         cols = self._last_cols
         for c in range(max(cols, self._rendered_cols)):
@@ -969,23 +1162,69 @@ class GridArrangeTab:
         self._rendered_cols = cols
 
         total = len(self.pages_data)
-        batch_size = 28
+        existing_n = len(self._card_widgets)
+
+        # 1) Fazla kartları <Configure> veya O(N²) destroy tetiklemeden kart havuzuna (pool) park et
+        if existing_n > total:
+            try:
+                self.grid_inner_frame.unbind("<Configure>")
+            except Exception:
+                pass
+            try:
+                for extra in reversed(self._card_widgets[total:]):
+                    self._park_card_to_pool(extra)
+                del self._card_widgets[total:]
+            finally:
+                try:
+                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
+                except Exception:
+                    pass
+            existing_n = total
+
+        # 2) Hayatta kalan kartları 0 widget oluşturmayla yerinde güncelle
+        for idx in range(existing_n):
+            ref = self._card_widgets[idx]
+            ref["idx"] = idx
+            rc = (idx // cols, idx % cols)
+            if ref.get("grid_rc") != rc:
+                ref["card_frame"].grid(row=rc[0], column=rc[1], padx=8, pady=8, sticky="nsew")
+                ref["grid_rc"] = rc
+            self._sync_card_at(idx)
+
+        if existing_n >= total:
+            self._on_inner_frame_configure()
+            if on_complete is not None:
+                on_complete()
+            return
+
+        # 3) Yalnızca eksik yeni kartları dilimleyerek oluştur
+        batch_size = 36
 
         def _render_slice(start_idx: int):
             self._card_batch_job = None
             if not self.window.winfo_exists():
                 return
-            end_idx = min(total, start_idx + batch_size)
-            for current_idx in range(start_idx, end_idx):
-                if current_idx < len(self.pages_data):
-                    self._build_single_card(current_idx, self.pages_data[current_idx], cols)
+            end_idx = min(len(self.pages_data), start_idx + batch_size)
+            try:
+                self.grid_inner_frame.unbind("<Configure>")
+            except Exception:
+                pass
+            try:
+                for current_idx in range(start_idx, end_idx):
+                    if current_idx < len(self.pages_data):
+                        self._build_single_card(current_idx, self.pages_data[current_idx], cols)
+            finally:
+                try:
+                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
+                except Exception:
+                    pass
             self._on_inner_frame_configure()
             if end_idx < len(self.pages_data):
-                self._card_batch_job = self.window.after(8, lambda nxt=end_idx: _render_slice(nxt))
+                self._card_batch_job = self.window.after(6, lambda nxt=end_idx: _render_slice(nxt))
             elif on_complete is not None:
                 on_complete()
 
-        _render_slice(0)
+        _render_slice(existing_n)
 
     def rotate_page(self, idx: int):
         self._cancel_hover_timer()

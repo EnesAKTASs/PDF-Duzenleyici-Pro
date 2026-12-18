@@ -448,7 +448,7 @@ class ReaderToolbarMixin:
         self._build_ribbon_view_tab()
         self.select_ribbon_tab("home", show_flyout=False)
         self._sync_pin_and_mode_buttons()
-        self.after(30, self._sync_responsive_ribbon_header)
+        self._startup_jobs.append(self.after(30, self._sync_responsive_ribbon_header))
 
     def _build_file_dropdown_menu(self):
         self._file_menu_popup = ctk.CTkFrame(
@@ -521,7 +521,7 @@ class ReaderToolbarMixin:
             "Yazdır", "print", self.open_print_dialog, shortcut="Ctrl+P", text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"]
         )
 
-        ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
+        tk.Frame(inner, height=1, bg=COLORS["border"], bd=0, highlightthickness=0).pack(fill="x", padx=6, pady=6)
 
         _make_menu_row(
             "PDF Araçları (Birleştir / OCR)", "tools", self.open_pdf_tools_window,
@@ -540,7 +540,7 @@ class ReaderToolbarMixin:
             hover_color=COLORS["tab_hover"],
         )
 
-        ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
+        tk.Frame(inner, height=1, bg=COLORS["border"], bd=0, highlightthickness=0).pack(fill="x", padx=6, pady=6)
 
         ctk.CTkLabel(
             inner,
@@ -552,7 +552,7 @@ class ReaderToolbarMixin:
         self._recent_menu_container = ctk.CTkFrame(inner, fg_color="transparent")
         self._recent_menu_container.pack(fill="x", padx=2, pady=(0, 2))
 
-        ctk.CTkFrame(inner, height=1, fg_color="#EAE3D9").pack(fill="x", padx=6, pady=6)
+        tk.Frame(inner, height=1, bg=COLORS["border"], bd=0, highlightthickness=0).pack(fill="x", padx=6, pady=6)
 
         self._btn_file_close_tab = _make_menu_row(
             "Aktif Sekmeyi Kapat", "close_tab", lambda: self.close_tab(self._active_tab_id) if self._active_tab_id else None,
@@ -1118,6 +1118,8 @@ class ReaderToolbarMixin:
         )
 
     def _on_ribbon_header_configure(self, _event=None):
+        if getattr(self, "_app_closing", False):
+            return
         if self._ribbon_layout_job is not None:
             try:
                 self.after_cancel(self._ribbon_layout_job)
@@ -1127,7 +1129,7 @@ class ReaderToolbarMixin:
 
     def _sync_responsive_ribbon_header(self):
         self._ribbon_layout_job = None
-        if not self.winfo_exists() or not hasattr(self, "ribbon_tabs_bar"):
+        if getattr(self, "_app_closing", False) or not self.winfo_exists() or not hasattr(self, "ribbon_tabs_bar"):
             return
         self.close_file_menu()
         bar_w = int(self.ribbon_tabs_bar.winfo_width() or 0)
@@ -2413,7 +2415,7 @@ class ReaderToolbarMixin:
         if self._find_bar_visible:
             self._find_bar_visible = False
             self._sync_top_bars_visibility()
-            self.btn_find.configure(fg_color="#FFFFFF", border_color="#D6CFC4")
+            self.btn_find.configure(fg_color=COLORS["find_bg"], border_color=COLORS["find_border"])
         self._find_matches.clear()
         self._find_current_idx = -1
         self.canvas.delete("find_highlight")

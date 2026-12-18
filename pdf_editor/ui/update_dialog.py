@@ -136,7 +136,7 @@ class RemoteUpdateDialog(ctk.CTkToplevel):
             status_card,
             height=10,
             corner_radius=5,
-            fg_color="#EAE3D9",
+            fg_color=COLORS["sand_bg"],
             progress_color="#059669",
         )
         self.progress.set(0.0)
@@ -159,11 +159,11 @@ class RemoteUpdateDialog(ctk.CTkToplevel):
             height=26,
             corner_radius=7,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color="#EAE3D9",
-            selected_color="#FFFFFF",
-            selected_hover_color="#F8FAFC",
-            unselected_color="#EAE3D9",
-            unselected_hover_color="#E2D9CC",
+            fg_color=COLORS["tab_bg"],
+            selected_color=COLORS["peach_bg"],
+            selected_hover_color=COLORS["peach_hover"],
+            unselected_color=COLORS["tab_bg"],
+            unselected_hover_color=COLORS["tab_hover"],
             text_color=COLORS["text_main"],
         )
         self._view_seg.set("Güncelleme Durumu")
@@ -173,7 +173,7 @@ class RemoteUpdateDialog(ctk.CTkToplevel):
             status_card,
             height=165,
             corner_radius=8,
-            fg_color="#FAF7F2",
+            fg_color=COLORS["input_bg"],
             border_width=1,
             border_color=COLORS["border"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
@@ -214,7 +214,7 @@ class RemoteUpdateDialog(ctk.CTkToplevel):
             corner_radius=7,
             placeholder_text="Örn: kullaniciadi/pdf-duzenleyici-pro veya https://.../update_manifest.json",
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
         )

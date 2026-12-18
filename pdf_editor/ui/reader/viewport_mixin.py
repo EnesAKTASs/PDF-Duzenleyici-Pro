@@ -23,6 +23,8 @@ class ReaderViewportMixin:
         return None
 
     def _on_canvas_configure(self, event):
+        if getattr(self, "_app_closing", False):
+            return
         new_size = (event.width, event.height)
         if new_size == self._last_canvas_size:
             return
@@ -495,7 +497,7 @@ class ReaderViewportMixin:
             self._schedule_session_save()
 
     def _schedule_continuous_sync(self):
-        if self._cont_sync_job is not None:
+        if getattr(self, "_app_closing", False) or self._cont_sync_job is not None:
             return
         self._cont_sync_job = self.after(16, self._run_scheduled_continuous_sync)
 

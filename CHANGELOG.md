@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.7.1 — Araçlar Penceresi Anlık Açılış/Kapanış, 4x Yüksek-DPI Net İkonlar & Koyu Tema / Kararlılık Paketi (2026-12-18)
+
+- Araçlar Penceresi Anlık Açılış ve Kapanış Optimizasyonu: Beş sekmenin açılışta topluca kurulması yerine gecikmeli (lazy) sekme yüklemeye geçildi (~3.5x hızlı ilk açılış); pencere kapatıldığında binlerce kart widget'ını yıkıp arayüzü dondurmak yerine <1 ms'de sıcak gizleme (withdraw) ve sonraki tıklamada anlık açılış sağlandı. Görsel Sayfa Düzenleme'ye parça parça (chunked) hızlı önizleme akışı, yerinde kart widget geri dönüşümü, paylaşımlı hafif ipucu (tooltip) yöneticisi ve hassas touchpad kaydırma desteği eklendi.
+- 4x Süper-Örneklemeli Yüksek-DPI Üst Bar & Şerit İkonları: Tüm araç çubuğu ve şerit ikonları 256×256 tuvalde 4x anti-aliasing ile çizilip 128×128 ana görsel (light + dark) üzerinden Windows ekran ölçeğine (100%–200% DPI) bulanıklık olmadan doğrudan örneklenecek şekilde yenilendi; pencere ikonu PhotoImage önbelleğiyle hızlandırıldı.
+- Koyu Tema, Bellek Sızıntısı & Çoklu Sekme Hata Düzeltmeleri: Tam Koyu temada AI Ayarları, Güncelleme Merkezi, Sağ Çalışma Paneli kartları, Bul düğmesi, Dönüştürücü ve Filigran kutularındaki okunaksız beyaz zemin hataları giderildi; Single-Instance IPC zamanlayıcısının _startup_jobs biriktirme sızıntısı ve kapanış .after yarışları temizlendi; El Yazısı OCR penceresine sekme değiştirildiğinde yanlış PDF'e yazmayı önleyen kaynak sekme kilidi ve Birleştir/Küçült/Filigran işlemlerine atomik dosya kaydı eklendi.
+
 ## v3.7.0 — Yapay Zekâ Destekli El Yazısı Notları → Düz Metin (OCR) & Aranabilir PDF Katmanı (2026-12-18)
 
 - El Yazısı Notları Mevcut AI Anahtarınızla Düz Metne Çevirme: Giriş → Yapay Zekâ, Yorum & Not → Metin Tanıma, Çizim & Şekil → Düzenle, sağ tık menüsü ve Ctrl+Shift+H ile taranmış/fotoğraf el yazısı notları veya PDF kalem (Ink) çizimlerini dikdörtgen seçerek ya da sayfa/aralık halinde okuma desteği eklendi.

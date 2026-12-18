@@ -80,7 +80,7 @@ class WatermarkTab:
             height=38,
             corner_radius=10,
             font=ctk.CTkFont(family=FONT_FAMILY, size=13),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
         )

@@ -485,7 +485,7 @@ class ReaderLayoutMixin:
                 preview = preview[:107] + "..."
             card = ctk.CTkFrame(
                 self.notes_list_frame,
-                fg_color="#FFFFFF",
+                fg_color=COLORS["bg_surface"],
                 corner_radius=7,
                 border_width=1,
                 border_color=COLORS["border"],
@@ -630,7 +630,7 @@ class ReaderLayoutMixin:
             ).pack(padx=6, pady=6)
         else:
             for src_t, tgt_t in terms:
-                row = ctk.CTkFrame(self.glossary_list_frame, fg_color="#FFFFFF", corner_radius=6)
+                row = ctk.CTkFrame(self.glossary_list_frame, fg_color=COLORS["bg_surface"], corner_radius=6)
                 row.pack(fill="x", padx=2, pady=2)
                 ctk.CTkLabel(
                     row,
@@ -666,7 +666,7 @@ class ReaderLayoutMixin:
             for h in history:
                 card = ctk.CTkFrame(
                     self.history_list_frame,
-                    fg_color="#FFFFFF",
+                    fg_color=COLORS["bg_surface"],
                     corner_radius=7,
                     border_width=1,
                     border_color=COLORS["border"],

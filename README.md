@@ -23,6 +23,7 @@ Tüm sürümlerde yapılan değişikliklerin ayrıntılı listesi için [CHANGEL
 
 | Sürüm | Tarih | Öne Çıkan Yenilikler |
 | :--- | :--- | :--- |
+| **v3.7.1** | 2026-12-18 | **Hız, 4x Yüksek-DPI İkonlar & Hata Giderimi:** **Araçlar** penceresinde gecikmeli (lazy) sekme kurulumu + `<1 ms` anlık kapanış/yeniden açılış + yerinde kart geri dönüşümü; **4x süper-örneklemeli yüksek-DPI şerit ikonları**; Tam Koyu tema diyalog düzeltmeleri, IPC zamanlayıcı sızıntısı giderimi, çoklu sekme güvenliği ve atomik PDF araç kayıtları |
 | **v3.7.0** | 2026-12-18 | **AI El Yazısı → Düz Metin (`Ctrl+Shift+H`):** Mevcut AI anahtarınızla (Gemini/OpenAI/Claude/Ollama) taranmış el yazısı ve kalem çizimlerini seçerek veya sayfa/aralık halinde okuma (**Birebir / Düzenli / Özet**), doğrudan sayfaya **Metin Kutusu / Yapışkan Not / Aranabilir Metin Katmanı** (`Ctrl+F`) ekleme ve çalışma notlarına gönderme |
 | **v3.6.0** | 2026-12-18 | **Akıllı Sayfa Aralığı Yönetimi & Gelişmiş Yazdırma (`Ctrl+P`):** Görsel Sayfa Düzenleme'de aralıkla seçim (`450-460`), `Ctrl+A`, **Tersini Seç**, **Seçilenleri Bırak** ve **Seçilenleri Ayır**; canlı baskı önizlemeli kablolu/USB + ağ yazıcısı + Print to PDF destekli Windows GDI yazdırma penceresi |
 | **v3.5.1** | 2026-12-18 | **Görünür Şerit Ayırıcıları Düzeltmesi:** Windows DPI ölçeklemesinde beyaz zeminle kaybolan `1 px` `CTkFrame` grup ayırıcıları yerel `tk.Frame` dikey çizgilerine geçirilerek `Araçlar / Düzenle & Not / Çizim & Şekil / Sayfa Görünümü / Yapay Zekâ` ve diğer şerit sekmelerindeki ayraçlar netleştirildi |

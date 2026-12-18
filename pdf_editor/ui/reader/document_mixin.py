@@ -347,6 +347,22 @@ class ReaderDocumentMixin:
             self._file_menu_open = False
             self._build_file_dropdown_menu()
 
+        # Gizli sıcak Araçlar penceresi varsa yeni tema renkleriyle kurulması için sıfırla
+        if getattr(self, "tools_window", None) is not None:
+            try:
+                if (
+                    self.tools_window.winfo_exists()
+                    and self.tools_window.state() == "withdrawn"
+                    and not self.tools_window._has_background_work()
+                ):
+                    self.tools_window.shutdown_destroy()
+                    self.tools_window = None
+            except Exception:
+                pass
+
+        self._notes_summary_dirty = True
+        self._refresh_right_panel_tabs()
+
         self.select_ribbon_tab(self._active_ribbon_tab, show_flyout=False)
         self.set_interaction_mode(self.interaction_mode)
         self._sync_view_mode_buttons()
@@ -716,6 +732,8 @@ class ReaderDocumentMixin:
         self._save_all_tabs_recent_state()
 
     def _schedule_session_save(self):
+        if getattr(self, "_app_closing", False):
+            return
         job = getattr(self, "_session_save_job", None)
         if job is not None:
             try:
@@ -1011,7 +1029,12 @@ class ReaderDocumentMixin:
             self.render_view()
             if isinstance(saved_st, dict) and float(saved_st.get("scroll_frac_y") or 0.0) > 0.0 and self.view_mode == "continuous":
                 sf = float(saved_st["scroll_frac_y"])
-                self.after(20, lambda f=sf: self._restore_scroll_fraction(f))
+                if getattr(self, "_scroll_restore_job", None) is not None:
+                    try:
+                        self.after_cancel(self._scroll_restore_job)
+                    except Exception:
+                        pass
+                self._scroll_restore_job = self.after(20, lambda f=sf: self._restore_scroll_fraction(f))
             self._refresh_right_panel_tabs()
             self.status_label.configure(text=f"Yüklendi: {filename} ({self.total_pages} sayfa)")
         except Exception as e:
@@ -1320,6 +1343,7 @@ class ReaderDocumentMixin:
                 if res is True and not self.save_pdf_inplace():
                     return
 
+        self._app_closing = True
         self._save_all_tabs_recent_state()
         if self._single_instance_server is not None:
             self._single_instance_server.stop()
@@ -1330,6 +1354,13 @@ class ReaderDocumentMixin:
         self._cancel_active_translation()
         self._cancel_active_ocr()
         shutdown_ocr_daemon()
+        if getattr(self, "tools_window", None) is not None:
+            try:
+                if self.tools_window.winfo_exists():
+                    self.tools_window.shutdown_destroy()
+            except Exception:
+                pass
+            self.tools_window = None
         if getattr(self, "_print_dialog", None) is not None:
             try:
                 if self._print_dialog.winfo_exists():
@@ -1354,7 +1385,22 @@ class ReaderDocumentMixin:
                 pass
         self.find_bar.cancel_pending()
         self._ui_dispatcher.stop()
-        for job_attr in ("_resize_job", "_slider_job", "_cont_sync_job", "_sel_autoscroll_job", "_sel_drag_job", "_toc_filter_job", "_ocr_apply_job", "_ribbon_layout_job", "_session_save_job"):
+        for job_attr in (
+            "_resize_job",
+            "_slider_job",
+            "_cont_sync_job",
+            "_sel_autoscroll_job",
+            "_sel_drag_job",
+            "_toc_filter_job",
+            "_ocr_apply_job",
+            "_ribbon_layout_job",
+            "_ribbon_hide_job",
+            "_tabbar_resize_job",
+            "_session_save_job",
+            "_scroll_restore_job",
+            "_ipc_poll_job",
+            "_crisp_icon_job",
+        ):
             job = getattr(self, job_attr, None)
             if job is not None:
                 try:

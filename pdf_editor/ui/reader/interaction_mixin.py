@@ -1368,8 +1368,27 @@ class ReaderInteractionMixin:
             return self.doc.tobytes(garbage=0)
         return None
 
-    def _hw_insert_freetext(self, page_idx: int, text: str, anchor_disp_rect: tuple[float, float, float, float] | None):
-        if self.doc is None or not (0 <= page_idx < self.total_pages):
+    def _ensure_hw_origin_tab(self, origin_tab_id: str | None) -> bool:
+        if self.doc is None:
+            return False
+        if origin_tab_id and origin_tab_id != self._active_tab_id:
+            if origin_tab_id not in self._tabs:
+                messagebox.showwarning(
+                    "Sekme Kapatıldı",
+                    "El yazısı OCR işleminin başlatıldığı PDF sekmesi kapatıldığı için belgeye ekleme yapılamadı.",
+                )
+                return False
+            self.switch_tab(origin_tab_id)
+        return self.doc is not None
+
+    def _hw_insert_freetext(
+        self,
+        page_idx: int,
+        text: str,
+        anchor_disp_rect: tuple[float, float, float, float] | None,
+        origin_tab_id: str | None = None,
+    ):
+        if not self._ensure_hw_origin_tab(origin_tab_id) or not (0 <= page_idx < self.total_pages):
             return
         try:
             before = self._capture_pages_for_history([page_idx], include_contents=False)
@@ -1391,8 +1410,14 @@ class ReaderInteractionMixin:
         except Exception as err:
             messagebox.showerror("Metin Kutusu Hatası", f"Metin kutusu sayfaya eklenemedi:\n{err}")
 
-    def _hw_insert_sticky(self, page_idx: int, text: str, anchor_disp_rect: tuple[float, float, float, float] | None):
-        if self.doc is None or not (0 <= page_idx < self.total_pages):
+    def _hw_insert_sticky(
+        self,
+        page_idx: int,
+        text: str,
+        anchor_disp_rect: tuple[float, float, float, float] | None,
+        origin_tab_id: str | None = None,
+    ):
+        if not self._ensure_hw_origin_tab(origin_tab_id) or not (0 <= page_idx < self.total_pages):
             return
         try:
             pg = self.doc[page_idx]
@@ -1451,8 +1476,9 @@ class ReaderInteractionMixin:
         self,
         page_text_pairs: list[tuple[int, str]],
         anchor_disp_rect: tuple[float, float, float, float] | None,
+        origin_tab_id: str | None = None,
     ):
-        if self.doc is None or not page_text_pairs:
+        if not self._ensure_hw_origin_tab(origin_tab_id) or not page_text_pairs:
             return
         valid_pairs = [(int(pi), str(t).strip()) for pi, t in page_text_pairs if 0 <= int(pi) < self.total_pages and str(t).strip()]
         if not valid_pairs:
@@ -1493,6 +1519,7 @@ class ReaderInteractionMixin:
             self._handwriting_dialog = None
 
         tgt_page = self.current_page if page_idx is None else max(0, min(int(page_idx), self.total_pages - 1))
+        origin_tid = self._active_tab_id
         dlg = HandwritingOcrDialog(
             self,
             pdf_path=self.doc_path,
@@ -1506,10 +1533,10 @@ class ReaderInteractionMixin:
             config_mgr=self.translation_config,
             auto_start=auto_start,
             on_open_ai_settings=self.open_translation_settings,
-            on_insert_freetext=self._hw_insert_freetext,
-            on_insert_sticky=self._hw_insert_sticky,
+            on_insert_freetext=lambda p, t, r, tid=origin_tid: self._hw_insert_freetext(p, t, r, origin_tab_id=tid),
+            on_insert_sticky=lambda p, t, r, tid=origin_tid: self._hw_insert_sticky(p, t, r, origin_tab_id=tid),
             on_send_study_notes=self._hw_append_study_notes,
-            on_embed_search_layer=self._hw_embed_search_layer,
+            on_embed_search_layer=lambda pairs, r, tid=origin_tid: self._hw_embed_search_layer(pairs, r, origin_tab_id=tid),
         )
         self._handwriting_dialog = dlg
         return dlg

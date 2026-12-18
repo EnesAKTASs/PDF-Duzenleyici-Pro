@@ -418,10 +418,12 @@ class InlineTextEditorPopup(ctk.CTkFrame):
             height=26,
             corner_radius=6,
             font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             button_color=COLORS["sand_bg"],
             button_hover_color=COLORS["sand_hover"],
             text_color=COLORS["text_main"],
+            dropdown_fg_color=COLORS["bg_surface"],
+            dropdown_text_color=COLORS["text_main"],
             command=self._on_font_changed,
         )
         self.font_menu.set(self._font_family)
@@ -440,7 +442,8 @@ class InlineTextEditorPopup(ctk.CTkFrame):
             height=26,
             corner_radius=6,
             font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
+            text_color=COLORS["text_main"],
             border_color=COLORS["sand_border"],
         )
         self.size_entry.pack(side="left")
@@ -1159,7 +1162,7 @@ class TranslationBubblePopup(ctk.CTkFrame):
             self,
             wrap="word",
             corner_radius=8,
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_width=1,
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
@@ -1298,7 +1301,7 @@ class FindBarWidget(ctk.CTkFrame):
             corner_radius=8,
             placeholder_text="Kelime veya ifade yazın...",
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
         )
@@ -1506,7 +1509,7 @@ class PasswordPromptDialog(ctk.CTkToplevel):
             height=34,
             corner_radius=8,
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
-            fg_color="#FFFFFF",
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["border"],
             text_color=COLORS["text_main"],
         )
