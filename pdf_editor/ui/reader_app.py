@@ -38,12 +38,17 @@ class SumatraPDFReaderApp(
         self._session_mgr = ReadingSessionManager(state_path=self._recent_state_path)
         self._restore_ws_data: dict | None = None
         init_ui_theme = "cream"
+        init_toolbar_mode = "standard"
+        init_ribbon_pinned = True
         if restore_session:
             ws = self._session_mgr.load_workspace_session()
             self._restore_ws_data = ws
             cand_th = ws.get("app_theme")
             if cand_th in UI_THEMES:
                 init_ui_theme = cand_th
+            if ws.get("toolbar_mode") in ("standard", "compact"):
+                init_toolbar_mode = str(ws.get("toolbar_mode"))
+            init_ribbon_pinned = bool(ws.get("ribbon_pinned", True))
 
         apply_ui_palette(init_ui_theme)
         ctk.set_appearance_mode(UI_THEMES[init_ui_theme]["ctk_mode"])
@@ -104,6 +109,15 @@ class SumatraPDFReaderApp(
         self.interaction_mode: str = "select"
         self.sticky_color_key: str = "yellow"
         self._active_ribbon_tab: str = "home"
+        self._ui_toolbar_mode: str = init_toolbar_mode
+        self._ribbon_pinned: bool = init_ribbon_pinned
+        self._ribbon_flyout_open: bool = False
+        self._ribbon_hide_job: str | None = None
+        self._last_tabbar_render_w: int = 0
+        self._tabbar_resize_job: str | None = None
+        self._compact_mode_btns: dict[str, ctk.CTkButton] = {}
+        self._compact_action_btns: list[ctk.CTkButton] = []
+        self._compact_seps: list[ctk.CTkFrame] = []
 
         # Kalem ve Geometrik Şekil/Ok Ayarları
         self.pen_color: str = PEN_DEFAULT_COLOR
@@ -258,6 +272,7 @@ class SumatraPDFReaderApp(
         self._bind_shortcuts()
         self._sync_sidebar_toggle_buttons()
         self._sync_reading_theme_buttons()
+        self._apply_toolbar_layout_mode()
 
         self.protocol("WM_DELETE_WINDOW", self._on_app_close)
         if sys.platform == "win32":

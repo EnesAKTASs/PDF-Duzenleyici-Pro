@@ -646,6 +646,40 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.ellipse([29, 15, 50, 42], fill="#1E293B")
     set_icon("theme_dark", im, 18, with_large=True)
 
+    # Şerit Sabitle (Pin Aktif — Turuncu/Arduvaz Raptiye)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(22, 12), (42, 12), (38, 28), (46, 36), (18, 36), (26, 28)], fill="#FDBA74", outline="#C2410C", width=3)
+    d.line([32, 36, 32, 56], fill="#C2410C", width=5)
+    set_icon("pin_on", im, 18, with_large=True)
+
+    # Kayan Şerit (Pin Pasif — Açık Raptiye / Yukarı Daralt)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(24, 14), (44, 14), (40, 28), (46, 35), (22, 35), (28, 28)], fill="#E2E8F0", outline="#475569", width=3)
+    d.line([34, 35, 22, 52], fill="#475569", width=4)
+    d.line([14, 16, 52, 54], fill="#DC2626", width=4)
+    set_icon("pin_off", im, 18, with_large=True)
+
+    # Sade Tek Satır Görünüm İkonu
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 10, 58, 54], radius=8, fill="#F8FAFC", outline="#475569", width=4)
+    d.rectangle([8, 12, 56, 24], fill="#EA580C")
+    d.line([16, 34, 48, 34], fill="#CBD5E1", width=4)
+    d.line([16, 44, 42, 44], fill="#E2E8F0", width=4)
+    set_icon("layout_compact", im, 18, with_large=True)
+
+    # Standart Şerit Görünüm İkonu
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([6, 10, 58, 54], radius=8, fill="#FFFFFF", outline="#0284C7", width=4)
+    d.rectangle([8, 12, 56, 32], fill="#3B82F6")
+    d.line([16, 22, 26, 22], fill="#FFFFFF", width=4)
+    d.line([32, 22, 46, 22], fill="#DBEAFE", width=4)
+    d.line([16, 42, 48, 42], fill="#93C5FD", width=4)
+    set_icon("layout_ribbon", im, 18, with_large=True)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

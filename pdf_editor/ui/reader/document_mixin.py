@@ -315,6 +315,16 @@ class ReaderDocumentMixin:
                 self._style_action_btn(ab, False, inactive_fg="transparent")
             except Exception:
                 pass
+        for cb in getattr(self, "_compact_action_btns", ()):
+            try:
+                self._style_action_btn(cb, False, inactive_fg="transparent")
+            except Exception:
+                pass
+        for cs in getattr(self, "_compact_seps", ()):
+            try:
+                cs.configure(fg_color=COLORS["ribbon_sep"])
+            except Exception:
+                pass
 
         if hasattr(self, "zoom_slider"):
             try:
@@ -337,10 +347,11 @@ class ReaderDocumentMixin:
             self._file_menu_open = False
             self._build_file_dropdown_menu()
 
-        self.select_ribbon_tab(self._active_ribbon_tab)
+        self.select_ribbon_tab(self._active_ribbon_tab, show_flyout=False)
         self.set_interaction_mode(self.interaction_mode)
         self._sync_view_mode_buttons()
         self._sync_sidebar_toggle_buttons()
+        self._sync_pin_and_mode_buttons()
         self._render_tab_bar()
 
         target_reading = UI_THEMES[key]["reading_theme"]
@@ -797,6 +808,8 @@ class ReaderDocumentMixin:
             active_path=self.doc_path or "",
             app_theme=getattr(self, "app_ui_theme", "cream"),
             window_geometry=geom,
+            toolbar_mode=getattr(self, "_ui_toolbar_mode", "standard"),
+            ribbon_pinned=getattr(self, "_ribbon_pinned", True),
         )
 
     def _clear_doc_caches(self):

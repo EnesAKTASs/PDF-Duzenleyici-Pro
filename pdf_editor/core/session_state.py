@@ -177,9 +177,11 @@ class ReadingSessionManager:
         active_path: str = "",
         app_theme: str = "cream",
         window_geometry: str = "",
+        toolbar_mode: str = "standard",
+        ribbon_pinned: bool = True,
         allow_temp: bool = False,
     ):
-        """Açık sekme listesini, aktif sekmeyi, pencere temasını ve boyutunu atomik kaydeder."""
+        """Açık sekme listesini, aktif sekmeyi, pencere temasını, şerit modunu ve boyutunu atomik kaydeder."""
         clean_tabs: list[dict[str, Any]] = []
         seen: set[str] = set()
         for t in open_tabs:
@@ -198,6 +200,8 @@ class ReadingSessionManager:
             "active_path": os.path.abspath(active_path) if active_path else "",
             "app_theme": app_theme if app_theme in ("cream", "white", "dark") else "cream",
             "window_geometry": str(window_geometry or ""),
+            "toolbar_mode": toolbar_mode if toolbar_mode in ("standard", "compact") else "standard",
+            "ribbon_pinned": bool(ribbon_pinned),
             "ts": time.time(),
         }
         parent = os.path.dirname(os.path.abspath(self.workspace_path))
@@ -215,8 +219,15 @@ class ReadingSessionManager:
                 pass
 
     def load_workspace_session(self, *, existing_only: bool = True) -> dict[str, Any]:
-        """Önceki kapanışta açık kalan PDF sekmelerini ve arayüz temasını yükler."""
-        empty: dict[str, Any] = {"tabs": [], "active_path": "", "app_theme": "cream", "window_geometry": ""}
+        """Önceki kapanışta açık kalan PDF sekmelerini ve arayüz tercihlerini yükler."""
+        empty: dict[str, Any] = {
+            "tabs": [],
+            "active_path": "",
+            "app_theme": "cream",
+            "window_geometry": "",
+            "toolbar_mode": "standard",
+            "ribbon_pinned": True,
+        }
         if not os.path.isfile(self.workspace_path):
             return empty
         try:
@@ -235,11 +246,15 @@ class ReadingSessionManager:
                     continue
                 tabs_out.append({"path": p, "page": max(0, int(t.get("page", 0)))})
             th = str(raw.get("app_theme") or "cream")
+            tm = str(raw.get("toolbar_mode") or "standard")
+            rp = raw.get("ribbon_pinned", True)
             return {
                 "tabs": tabs_out,
                 "active_path": str(raw.get("active_path") or ""),
                 "app_theme": th if th in ("cream", "white", "dark") else "cream",
                 "window_geometry": str(raw.get("window_geometry") or ""),
+                "toolbar_mode": tm if tm in ("standard", "compact") else "standard",
+                "ribbon_pinned": bool(rp) if isinstance(rp, bool) else True,
             }
         except Exception:
             return empty

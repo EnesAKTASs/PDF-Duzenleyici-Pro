@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.5.0 — Ferah Arka Plan, Şerit Ayırıcılar, Kayan/Sabitlenebilir Panel, Sade Tek Satır Modu & Okunaklı Sekmeler (2026-12-18)
+
+- Daha Ferah Beyaza Yakın Duvar & İnce Grup Ayırıcıları: Klasik tema arka planları ve okuma duvarı (#F7F6F4) sarımsı ekru/bej tonundan arındırılarak beyaza yaklaştırıldı; tüm şerit sekmelerindeki araç grupları arasına net 1 px dikey ayırıcı çizgiler eklendi.
+- Kayan / Sabitlenebilir Üst Şerit Paneli (Pin / Auto-Hide): Standart şerit sağ kenarına ve Görünüm sekmesine 📌 Sabitle / Kayan Şerit düğmesi eklendi (kısayol: Ctrl+F1). Sabitlenmediğinde şerit gizlenerek okuma alanını büyütür; sekme adlarına fareyle gelince kayan panel olarak açılır ve fareyi çekince otomatik gizlenir.
+- Sade Tek Satır / Standart Görünüm Seçimi & Geniş Belge Sekmeleri: Görünüm sekmesi, Dosya menüsü ve tek tık geçiş butonuyla ilk sürümlerdeki klasik tek satır 'Sade' görünüm geri getirildi (tercih açılışta hatırlanır). Açık PDF sekme çubuğundaki dosya adı puntosu (13 pt) büyütüldü ve pencere genişliğine göre çok daha uzun isim gösterecek şekilde iyileştirildi.
+
 ## v3.4.0 — Kapsamlı Güvenlik Sertleştirme, Veri Bütünlüğü, Koordinat/Tarihçe Düzeltmeleri & Kararlılık Paketi (2026-12-17)
 
 - Belge & Kayıt Güvenliği: Sahip parolalı (kısıtlı) PDF şifrelemesinin kayıtta korunması (PDF_ENCRYPT_KEEP), sansür/düzleştirme/metadata temizliğinden sonra artımlı kayıt yerine tam yeniden yazım (secrets purge), atomik Farklı Kaydet ve Windows Single-Instance IPC portu için SO_EXCLUSIVEADDRUSE koruması eklendi.

@@ -1274,6 +1274,7 @@ class ReaderTranslationOcrMixin:
         self.bind("<F4>", lambda _e: self.toggle_left_sidebar())
         self.bind("<F8>", lambda _e: self.toggle_right_panel())
         self.bind("<F11>", lambda _e: self.toggle_fullscreen())
+        self.bind("<Control-F1>", lambda _e: self.toggle_ribbon_pinned())
         self.bind("<Escape>", self._on_escape_key)
         self.bind("<Return>", self._on_global_return_key)
         self.bind("<Delete>", lambda _e: self.delete_selected_stamp() if not self._is_typing_in_input() else None)
@@ -1296,6 +1297,8 @@ class ReaderTranslationOcrMixin:
     def _on_escape_key(self, _event=None):
         if getattr(self, "_file_menu_open", False):
             self.close_file_menu()
+        elif getattr(self, "_ribbon_flyout_open", False):
+            self._hide_ribbon_flyout()
         elif getattr(self, "_active_crop_box", None) is not None:
             self._active_crop_box = None
             self.canvas.delete("active_crop_preview")

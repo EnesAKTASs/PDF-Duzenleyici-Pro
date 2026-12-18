@@ -53,8 +53,14 @@ class ReaderToolbarMixin:
             self._ribbon_grp_labels.append(lbl_t)
 
         if has_sep:
-            sep_f = ctk.CTkFrame(grp_outer, width=1, height=10, fg_color=COLORS["ribbon_sep"])
-            sep_f.pack(side="right", fill="y", padx=(2, 1), pady=(4, 5))
+            sep_f = ctk.CTkFrame(
+                grp_outer,
+                width=1,
+                height=10,
+                corner_radius=0,
+                fg_color=COLORS["ribbon_sep"],
+            )
+            sep_f.pack(side="right", fill="y", padx=(6, 4), pady=(6, 6))
             if hasattr(self, "_ribbon_grp_seps"):
                 self._ribbon_grp_seps.append(sep_f)
 
@@ -287,9 +293,14 @@ class ReaderToolbarMixin:
         self.btn_find.pack(side="right", padx=(2, 3))
         ModernTooltip(self.btn_find, "Belgede Metin Ara (Ctrl+F)")
 
+        # Sade Tek Satır Görünüm Kapsayıcısı (ilk versiyonlardaki tek satır kompakt bar)
+        self._compact_tools_host = ctk.CTkFrame(self.ribbon_tabs_bar, height=34, fg_color="transparent")
+        self._build_compact_toolbar_contents()
+
         # Klasik Foxit / PDF-XChange İkonlu Altı Açık Klasör Sekmeleri
         self._tabs_host = ctk.CTkFrame(self.ribbon_tabs_bar, height=36, fg_color="transparent")
         self._tabs_host.pack(in_=self._top_qa_row, side="left", fill="y", pady=(6, 0))
+        self._tabs_host.bind("<Leave>", lambda _e: self._schedule_hide_ribbon_flyout(), add="+")
 
         self.ribbon_tab_btns: dict[str, ctk.CTkButton] = {}
         self._ribbon_tab_wrappers: dict[str, tuple[ctk.CTkFrame, ctk.CTkFrame]] = {}
@@ -332,6 +343,8 @@ class ReaderToolbarMixin:
                 command=lambda k=key: self.select_ribbon_tab(k),
             )
             tb.pack(side="bottom")
+            tb.bind("<Enter>", lambda _e, k=key: self._on_ribbon_tab_hover(k), add="+")
+            tb.bind("<Leave>", lambda _e: self._schedule_hide_ribbon_flyout(), add="+")
             self.ribbon_tab_btns[key] = tb
             self._ribbon_tab_wrappers[key] = (wrap, accent)
         self._tabs_host.lift()
@@ -351,6 +364,29 @@ class ReaderToolbarMixin:
         self.toolbar.pack_propagate(False)
         self._toolbar_bottom_line = ctk.CTkFrame(self.toolbar, height=1, corner_radius=0, fg_color=COLORS["ribbon_sep"])
         self._toolbar_bottom_line.pack(side="bottom", fill="x")
+
+        # Şerit sağ kenarı: Kayan Panel / Sabitleme (Pin) düğmesi
+        self._ribbon_right_ctrl = ctk.CTkFrame(self.toolbar, width=34, height=90, corner_radius=0, fg_color="transparent")
+        self._ribbon_right_ctrl.pack(side="right", fill="y", padx=(2, 6), pady=4)
+        self.btn_ribbon_pin = ctk.CTkButton(
+            self._ribbon_right_ctrl,
+            text="",
+            image=self.icons["pin_on"],
+            width=28,
+            height=28,
+            corner_radius=7,
+            fg_color="transparent",
+            hover_color=COLORS["tab_hover"],
+            border_width=0,
+            command=self.toggle_ribbon_pinned,
+        )
+        self.btn_ribbon_pin.pack(side="bottom", pady=(0, 2))
+        self._ribbon_pin_tip = ModernTooltip(
+            self.btn_ribbon_pin,
+            "Şeridi Sabitle / Otomatik Gizle (Ctrl+F1): Sabit değilken fareyi çekince gizlenir",
+        )
+        self.toolbar.bind("<Enter>", lambda _e: self._cancel_hide_ribbon_flyout(), add="+")
+        self.toolbar.bind("<Leave>", lambda _e: self._schedule_hide_ribbon_flyout(), add="+")
 
         self._btn_rib_scroll_l = ctk.CTkButton(
             self.toolbar,
@@ -410,7 +446,8 @@ class ReaderToolbarMixin:
         self._build_ribbon_forms_tab()
         self._build_ribbon_draw_tab()
         self._build_ribbon_view_tab()
-        self.select_ribbon_tab("home")
+        self.select_ribbon_tab("home", show_flyout=False)
+        self._sync_pin_and_mode_buttons()
         self.after(30, self._sync_responsive_ribbon_header)
 
     def _build_file_dropdown_menu(self):
@@ -490,6 +527,14 @@ class ReaderToolbarMixin:
         _make_menu_row(
             "Güncellemeleri Denetle", "update", self.open_update_dialog,
             text_color=COLORS["update_btn_text"], hover_color=COLORS["update_btn_bg"],
+        )
+        is_compact_m = getattr(self, "_ui_toolbar_mode", "standard") == "compact"
+        self._btn_file_toolbar_mode = _make_menu_row(
+            "Standart Şerit Görünümü" if is_compact_m else "Sade Tek Satır Görünüm",
+            "layout_ribbon" if is_compact_m else "layout_compact",
+            lambda: self.set_toolbar_mode("standard" if getattr(self, "_ui_toolbar_mode", "standard") == "compact" else "compact"),
+            text_color=COLORS["text_main"],
+            hover_color=COLORS["tab_hover"],
         )
 
         ctk.CTkFrame(inner, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=6, pady=6)
@@ -592,9 +637,20 @@ class ReaderToolbarMixin:
             self.open_file_menu()
 
     def _on_global_left_press_for_menus(self, event):
+        w = getattr(event, "widget", None)
+        if getattr(self, "_ribbon_flyout_open", False) and not getattr(self, "_ribbon_pinned", True):
+            cur_r = w
+            inside_rib = False
+            while cur_r is not None:
+                if cur_r is self.toolbar or cur_r is self._tabs_host:
+                    inside_rib = True
+                    break
+                cur_r = getattr(cur_r, "master", None)
+            if not inside_rib:
+                self._hide_ribbon_flyout()
+
         if not self._file_menu_open or self._file_menu_popup is None:
             return
-        w = getattr(event, "widget", None)
         cur = w
         while cur is not None:
             if cur is self._file_menu_popup or cur is self.btn_file_menu:
@@ -1009,6 +1065,24 @@ class ReaderToolbarMixin:
         self._make_ribbon_mini_btn(pan_col, "Sağ Çalışma", "notes", self.toggle_right_panel, width=104, tooltip="Sağ paneli aç/kapa (F8)")
 
         g_upd = self._make_ribbon_group(panel, "Uygulama", has_sep=False)
+        self.btn_ribbon_pin_view = self._make_ribbon_big_btn(
+            g_upd,
+            "Şeridi\nSabitle" if getattr(self, "_ribbon_pinned", True) else "Kayan\nŞerit",
+            "pin_on" if getattr(self, "_ribbon_pinned", True) else "pin_off",
+            self.toggle_ribbon_pinned,
+            width=70,
+            tooltip="Üst şeridi sabitle veya fare çekilince kapanan kayan panele çevir (Ctrl+F1)",
+            active=not getattr(self, "_ribbon_pinned", True),
+        )
+        self.btn_view_compact_mode = self._make_ribbon_big_btn(
+            g_upd,
+            "Sade\nGörünüm",
+            "layout_compact",
+            lambda: self.set_toolbar_mode("compact" if getattr(self, "_ui_toolbar_mode", "standard") != "compact" else "standard"),
+            width=74,
+            tooltip="İlk sürümlerdeki tek satırlı sade araç çubuğu ile Standart Şerit arasında geç",
+            active=getattr(self, "_ui_toolbar_mode", "standard") == "compact",
+        )
         self._make_ribbon_big_btn(
             g_upd, "Güncellemeleri\nDenetle", "update", self.open_update_dialog,
             width=98, tooltip="Yeni bir sürüm olup olmadığını uzaktan kontrol et ve tek tıkla indir",
@@ -1035,7 +1109,12 @@ class ReaderToolbarMixin:
         except Exception:
             scale = 1.0
 
-        wide_thresh = int(1150 * scale)
+        toolbar_mode = getattr(self, "_ui_toolbar_mode", "standard")
+        if self._tab_order and abs(bar_w - getattr(self, "_last_tabbar_render_w", 0)) >= 60:
+            self._last_tabbar_render_w = bar_w
+            self._render_tab_bar()
+
+        wide_thresh = int((1220 if toolbar_mode == "compact" else 1150) * scale)
         compact_thresh = int(820 * scale)
 
         if bar_w >= wide_thresh:
@@ -1045,9 +1124,12 @@ class ReaderToolbarMixin:
         else:
             target_mode = "compact"
 
-        if target_mode == self._ribbon_header_layout_mode:
+        layout_sig = f"{toolbar_mode}:{target_mode}"
+        if layout_sig == self._ribbon_header_layout_mode:
+            if getattr(self, "_ribbon_flyout_open", False):
+                self._position_ribbon_flyout()
             return
-        self._ribbon_header_layout_mode = target_mode
+        self._ribbon_header_layout_mode = layout_sig
 
         is_compact = target_mode == "compact"
         spec_map = self._ribbon_tab_compact_specs if is_compact else self._ribbon_tab_full_specs
@@ -1078,19 +1160,37 @@ class ReaderToolbarMixin:
         )
 
         self._tabs_host.pack_forget()
-        if target_mode == "wide":
-            if self._dedicated_tabs_row.winfo_manager():
-                self._dedicated_tabs_row.pack_forget()
-            if not self._qa_sep.winfo_manager():
-                self._qa_sep.pack(side="left", padx=(4, 6), pady=9)
-            self._tabs_host.pack(in_=self._top_qa_row, side="left", fill="y", pady=(6, 0))
+        self._compact_tools_host.pack_forget()
+        if toolbar_mode == "compact":
+            if target_mode == "wide":
+                if self._dedicated_tabs_row.winfo_manager():
+                    self._dedicated_tabs_row.pack_forget()
+                if not self._qa_sep.winfo_manager():
+                    self._qa_sep.pack(side="left", padx=(4, 6), pady=9)
+                self._compact_tools_host.pack(in_=self._top_qa_row, side="left", fill="y", pady=4)
+            else:
+                if self._qa_sep.winfo_manager():
+                    self._qa_sep.pack_forget()
+                if not self._dedicated_tabs_row.winfo_manager():
+                    self._dedicated_tabs_row.pack(side="bottom", fill="x")
+                self._compact_tools_host.pack(in_=self._dedicated_tabs_row, side="left", fill="y", padx=(8, 4), pady=2)
+            self._compact_tools_host.lift()
         else:
-            if self._qa_sep.winfo_manager():
-                self._qa_sep.pack_forget()
-            if not self._dedicated_tabs_row.winfo_manager():
-                self._dedicated_tabs_row.pack(side="bottom", fill="x")
-            self._tabs_host.pack(in_=self._dedicated_tabs_row, side="left", fill="y", padx=(8, 4), pady=(3, 0))
-        self._tabs_host.lift()
+            if target_mode == "wide":
+                if self._dedicated_tabs_row.winfo_manager():
+                    self._dedicated_tabs_row.pack_forget()
+                if not self._qa_sep.winfo_manager():
+                    self._qa_sep.pack(side="left", padx=(4, 6), pady=9)
+                self._tabs_host.pack(in_=self._top_qa_row, side="left", fill="y", pady=(6, 0))
+            else:
+                if self._qa_sep.winfo_manager():
+                    self._qa_sep.pack_forget()
+                if not self._dedicated_tabs_row.winfo_manager():
+                    self._dedicated_tabs_row.pack(side="bottom", fill="x")
+                self._tabs_host.pack(in_=self._dedicated_tabs_row, side="left", fill="y", padx=(8, 4), pady=(3, 0))
+            self._tabs_host.lift()
+            if getattr(self, "_ribbon_flyout_open", False):
+                self.after_idle(self._position_ribbon_flyout)
 
     def _on_ribbon_canvas_configure(self, event=None):
         if not hasattr(self, "_ribbon_canvas") or not self.winfo_exists():
@@ -1129,10 +1229,211 @@ class ReaderToolbarMixin:
                 self._btn_rib_scroll_r.pack_forget()
             self._ribbon_canvas.xview_moveto(0.0)
 
-    def select_ribbon_tab(self, tab_key: str):
+    def _build_compact_toolbar_contents(self):
+        """İlk sürümlerdeki tek satırlı sade araç çubuğu düğmelerini kurar."""
+        parent = self._compact_tools_host
+        self._compact_mode_btns = {}
+        self._compact_action_btns = []
+        self._compact_seps = []
+
+        def _c_sep():
+            sp = ctk.CTkFrame(parent, width=1, height=22, corner_radius=0, fg_color=COLORS["ribbon_sep"])
+            sp.pack(side="left", padx=4, pady=6)
+            self._compact_seps.append(sp)
+
+        def _c_btn(icon_key: str, cmd, tip: str, text: str = "", width: int = 30, mode_key: str | None = None):
+            btn = ctk.CTkButton(
+                parent,
+                text=text,
+                image=self.icons[icon_key],
+                compound="left",
+                width=width,
+                height=30,
+                corner_radius=7,
+                font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+                command=cmd,
+            )
+            btn.pack(side="left", padx=1, pady=1)
+            self._style_action_btn(btn, mode_key == self.interaction_mode if mode_key else False, inactive_fg="transparent")
+            if tip:
+                ModernTooltip(btn, tip)
+            self._compact_action_btns.append(btn)
+            if mode_key:
+                self._compact_mode_btns[mode_key] = btn
+            return btn
+
+        _c_btn("save", self.save_pdf_inplace, "Kaydet (Ctrl+S)")
+        _c_btn("save_as", self.save_pdf_as, "Farklı Kaydet (Ctrl+Shift+S)")
+        _c_sep()
+        _c_btn("cursor", lambda: self.set_interaction_mode("select"), "Metin Seçim Modu", text="Seç", width=54, mode_key="select")
+        _c_btn("textbox", lambda: self.set_interaction_mode("freetext"), "Metin Kutusu Ekle", mode_key="freetext")
+        _c_btn("sticky", lambda: self.set_interaction_mode("sticky"), "Yapışkan Not Ekle", mode_key="sticky")
+        _c_btn("markup_highlight", lambda: self._apply_selection_markup("highlight"), "Seçili Metni Fosforla Vurgula")
+        _c_btn("pen", lambda: self.set_interaction_mode("pen"), "Serbest Kalem", mode_key="pen")
+        self.btn_compact_eraser = _c_btn("eraser", self.toggle_pen_eraser, "Silgi (Çizim / Şekil Sil)")
+        _c_btn("undo", self.undo, "Geri Al (Ctrl+Z)")
+        _c_btn("redo", self.redo, "Yinele (Ctrl+Y)")
+        _c_sep()
+        _c_btn("fit_page", self.set_fit_to_page, "Sayfaya Sığdır (Ctrl+0)")
+        _c_btn("zoom_out", self.zoom_out, "Uzaklaş (Ctrl+Eksi)", width=28)
+        _c_btn("zoom_in", self.zoom_in, "Yakınlaş (Ctrl+Artı)", width=28)
+        _c_btn("rotate", self.rotate_current_view, "90° Sağa Döndür")
+        _c_sep()
+        _c_btn("tts_read", self.open_read_aloud_bar, "Sesli Oku")
+        _c_btn("translate", self.translate_current_selection, "AI Çevir (Ctrl+T)", text="Çevir", width=62)
+        _c_sep()
+        self.btn_switch_standard_mode = _c_btn(
+            "layout_ribbon",
+            lambda: self.set_toolbar_mode("standard"),
+            "Sekmeli Standart Şerit Görünümüne Geç",
+            text="Şerit",
+            width=64,
+        )
+
+    def _sync_pin_and_mode_buttons(self):
+        pinned = getattr(self, "_ribbon_pinned", True)
+        is_compact = getattr(self, "_ui_toolbar_mode", "standard") == "compact"
+        if hasattr(self, "btn_ribbon_pin") and self.btn_ribbon_pin.winfo_exists():
+            self.btn_ribbon_pin.configure(
+                image=self.icons["pin_on"] if pinned else self.icons["pin_off"],
+                fg_color="transparent" if pinned else COLORS["peach_bg"],
+                hover_color=COLORS["tab_hover"] if pinned else COLORS["peach_hover"],
+                border_width=0 if pinned else 1,
+                border_color=COLORS["peach_border"],
+            )
+        if hasattr(self, "btn_ribbon_pin_view") and self.btn_ribbon_pin_view.winfo_exists():
+            self.btn_ribbon_pin_view.configure(
+                text="Şeridi\nSabitle" if pinned else "Kayan\nŞerit",
+                image=self.icons.get("lg_pin_on" if pinned else "lg_pin_off", self.icons["pin_on" if pinned else "pin_off"]),
+            )
+            self._style_action_btn(self.btn_ribbon_pin_view, not pinned, inactive_fg="transparent")
+        if hasattr(self, "btn_view_compact_mode") and self.btn_view_compact_mode.winfo_exists():
+            self._style_action_btn(self.btn_view_compact_mode, is_compact, inactive_fg="transparent")
+        if hasattr(self, "_btn_file_toolbar_mode") and self._btn_file_toolbar_mode.winfo_exists():
+            self._btn_file_toolbar_mode.configure(
+                text="Standart Şerit Görünümü" if is_compact else "Sade Tek Satır Görünüm",
+                image=self.icons["layout_ribbon" if is_compact else "layout_compact"],
+            )
+        for mk, btn in getattr(self, "_compact_mode_btns", {}).items():
+            if btn.winfo_exists():
+                self._style_action_btn(btn, mk == getattr(self, "interaction_mode", "select"), inactive_fg="transparent")
+
+    def toggle_ribbon_pinned(self, save_pref: bool = True):
+        if getattr(self, "_ui_toolbar_mode", "standard") == "compact":
+            self.set_toolbar_mode("standard", save_pref=False)
+        self._ribbon_pinned = not getattr(self, "_ribbon_pinned", True)
+        self._cancel_hide_ribbon_flyout()
+        self._ribbon_flyout_open = False
+        self._apply_toolbar_layout_mode()
+        if save_pref and hasattr(self, "_schedule_session_save"):
+            self._schedule_session_save()
+        if hasattr(self, "status_label"):
+            self.status_label.configure(
+                text="Üst şerit sabitlendi." if self._ribbon_pinned
+                else "Kayan şerit modu: Sekme başlıklarına gelince açılır, fareyi çekince gizlenir."
+            )
+
+    def set_toolbar_mode(self, mode: str, *, save_pref: bool = True):
+        target = "compact" if mode == "compact" else "standard"
+        self._ui_toolbar_mode = target
+        self._cancel_hide_ribbon_flyout()
+        self._ribbon_flyout_open = False
+        self._ribbon_header_layout_mode = ""
+        self._apply_toolbar_layout_mode()
+        if save_pref and hasattr(self, "_schedule_session_save"):
+            self._schedule_session_save()
+        if hasattr(self, "status_label"):
+            self.status_label.configure(
+                text="Görünüm modu: Sade (İlk sürümlerdeki tek satır araç çubuğu)." if target == "compact"
+                else "Görünüm modu: Standart (Sekmeli şerit)."
+            )
+
+    def _apply_toolbar_layout_mode(self):
+        self._sync_pin_and_mode_buttons()
+        self._sync_responsive_ribbon_header()
+        if hasattr(self, "paned_window"):
+            self._sync_top_bars_visibility()
+
+    def _cancel_hide_ribbon_flyout(self):
+        job = getattr(self, "_ribbon_hide_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+            self._ribbon_hide_job = None
+
+    def _position_ribbon_flyout(self):
+        if not self.winfo_exists() or not hasattr(self, "toolbar") or not hasattr(self, "ribbon_tabs_bar"):
+            return
+        try:
+            scale = max(1.0, float(self._get_widget_scaling()))
+        except Exception:
+            scale = 1.0
+        y_px = (self.ribbon_tabs_bar.winfo_y() + self.ribbon_tabs_bar.winfo_height()) / scale
+        self.toolbar.place(x=0, y=max(36, int(round(y_px))), relwidth=1.0)
+        self.toolbar.lift()
+        self.after_idle(self._update_ribbon_scroll_controls)
+
+    def _show_ribbon_flyout(self):
+        if self.is_fullscreen or getattr(self, "_ui_toolbar_mode", "standard") != "standard" or getattr(self, "_ribbon_pinned", True):
+            return
+        self._cancel_hide_ribbon_flyout()
+        if self.toolbar.winfo_manager() == "pack":
+            self.toolbar.pack_forget()
+        self._ribbon_flyout_open = True
+        self._position_ribbon_flyout()
+
+    def _hide_ribbon_flyout(self):
+        self._cancel_hide_ribbon_flyout()
+        if not getattr(self, "_ribbon_flyout_open", False):
+            return
+        self._ribbon_flyout_open = False
+        if not getattr(self, "_ribbon_pinned", True) and hasattr(self, "toolbar"):
+            try:
+                self.toolbar.place_forget()
+            except Exception:
+                pass
+
+    def _on_ribbon_tab_hover(self, _tab_key: str):
+        if getattr(self, "_ui_toolbar_mode", "standard") != "standard" or getattr(self, "_ribbon_pinned", True) or self.is_fullscreen:
+            return
+        self._show_ribbon_flyout()
+
+    def _schedule_hide_ribbon_flyout(self):
+        if getattr(self, "_ribbon_pinned", True) or not getattr(self, "_ribbon_flyout_open", False):
+            return
+        self._cancel_hide_ribbon_flyout()
+        try:
+            self._ribbon_hide_job = self.after(320, self._maybe_hide_ribbon_flyout)
+        except Exception:
+            self._ribbon_hide_job = None
+
+    def _maybe_hide_ribbon_flyout(self):
+        self._ribbon_hide_job = None
+        if not self.winfo_exists() or getattr(self, "_ribbon_pinned", True) or not getattr(self, "_ribbon_flyout_open", False):
+            return
+        try:
+            px, py = self.winfo_pointerxy()
+            for box_w in (self.toolbar, self._tabs_host):
+                if box_w is None or not box_w.winfo_ismapped():
+                    continue
+                x0 = box_w.winfo_rootx()
+                y0 = box_w.winfo_rooty()
+                x1 = x0 + box_w.winfo_width()
+                y1 = y0 + box_w.winfo_height()
+                if x0 <= px <= x1 and y0 <= py <= y1:
+                    return
+        except Exception:
+            pass
+        self._hide_ribbon_flyout()
+
+    def select_ribbon_tab(self, tab_key: str, *, show_flyout: bool = True):
         if tab_key not in self._ribbon_panels:
             return
         self.close_file_menu()
+        if getattr(self, "_ui_toolbar_mode", "standard") == "compact" and show_flyout:
+            self.set_toolbar_mode("standard", save_pref=False)
         self._active_ribbon_tab = tab_key
         for k, panel in self._ribbon_panels.items():
             if k == tab_key:
@@ -1160,6 +1461,8 @@ class ReaderToolbarMixin:
         if hasattr(self, "_ribbon_canvas"):
             self._ribbon_canvas.xview_moveto(0.0)
             self.after_idle(self._update_ribbon_scroll_controls)
+        if show_flyout and not getattr(self, "_ribbon_pinned", True) and self.winfo_ismapped():
+            self._show_ribbon_flyout()
 
     def open_update_dialog(self):
         """Uzaktan güncelleme denetleme ve uygulama penceresini açar."""
@@ -1178,14 +1481,27 @@ class ReaderToolbarMixin:
             fg_color=COLORS["tab_bg"],
             border_width=1,
             border_color=COLORS["border"],
-            height=34,
+            height=40,
         )
         self.tabs_scroll_inner = ctk.CTkFrame(self.tab_bar, fg_color="transparent")
-        self.tabs_scroll_inner.pack(side="left", fill="x", expand=True, padx=(8, 4), pady=3)
+        self.tabs_scroll_inner.pack(side="left", fill="x", expand=True, padx=(8, 4), pady=4)
 
     def _render_tab_bar(self):
         for w in self.tabs_scroll_inner.winfo_children():
             w.destroy()
+        n_tabs = max(1, len(self._tab_order))
+        try:
+            scale = max(1.0, float(self.tab_bar._get_widget_scaling()))
+            bar_w = int(self.tab_bar.winfo_width() or 0)
+            if bar_w <= 20:
+                bar_w = int(self.winfo_width() or 1280)
+            avail_px = max(620, int(bar_w / scale))
+        except Exception:
+            avail_px = 1280
+        self._last_tabbar_render_w = avail_px
+        per_tab_px = max(150, (avail_px - 76) // n_tabs)
+        max_chars = max(18, min(68, int((per_tab_px - 44) / 7.2)))
+
         for tid in self._tab_order:
             t_info = self._tabs.get(tid)
             if not t_info:
@@ -1193,7 +1509,7 @@ class ReaderToolbarMixin:
             is_act = tid == self._active_tab_id
             unsaved = self.has_unsaved_annots if is_act else bool(t_info.get("has_unsaved_annots"))
             name = os.path.basename(t_info.get("doc_path") or "Belge.pdf")
-            short_n = name if len(name) <= 22 else name[:19] + "..."
+            short_n = name if len(name) <= max_chars else name[: max_chars - 3] + "..."
             label_txt = f"• {short_n}" if unsaved else short_n
 
             pill = ctk.CTkFrame(
@@ -1202,51 +1518,52 @@ class ReaderToolbarMixin:
                 fg_color=COLORS["bg_surface"] if is_act else COLORS["sand_bg"],
                 border_width=1.5 if is_act else 1,
                 border_color=COLORS["peach_accent"] if is_act else COLORS["sand_border"],
-                height=26,
+                height=30,
             )
-            pill.pack(side="left", padx=(0, 4))
+            pill.pack(side="left", padx=(0, 5))
 
             btn_tab = ctk.CTkButton(
                 pill,
                 text=label_txt,
-                width=24,
-                height=22,
+                width=28,
+                height=26,
                 corner_radius=6,
                 fg_color="transparent",
                 hover_color=COLORS["list_selected"] if is_act else COLORS["sand_hover"],
                 text_color=COLORS["text_main"] if is_act else COLORS["text_muted"],
-                font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold" if is_act else "normal"),
+                font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold" if is_act else "normal"),
                 command=lambda target_id=tid: self.switch_tab(target_id),
             )
-            btn_tab.pack(side="left", padx=(4, 1), pady=1)
+            btn_tab.pack(side="left", padx=(6, 2), pady=1)
+            ModernTooltip(btn_tab, t_info.get("doc_path") or name)
 
             btn_x = ctk.CTkButton(
                 pill,
                 text="✕",
-                width=20,
-                height=20,
+                width=22,
+                height=22,
                 corner_radius=5,
                 fg_color="transparent",
                 hover_color=COLORS["rose_bg"],
                 text_color=COLORS["text_muted"],
-                font=ctk.CTkFont(size=10, weight="bold"),
+                font=ctk.CTkFont(size=11, weight="bold"),
                 command=lambda target_id=tid: self.close_tab(target_id),
             )
-            btn_x.pack(side="right", padx=(0, 3), pady=1)
+            btn_x.pack(side="right", padx=(0, 4), pady=1)
 
         if self._tab_order:
             btn_new_tab = ctk.CTkButton(
                 self.tabs_scroll_inner,
                 text="+",
-                width=26,
-                height=24,
+                width=28,
+                height=26,
                 corner_radius=7,
                 fg_color=COLORS["sand_bg"],
                 hover_color=COLORS["sand_hover"],
                 border_width=1,
                 border_color=COLORS["sand_border"],
                 text_color=COLORS["sand_text"],
-                font=ctk.CTkFont(size=12, weight="bold"),
+                font=ctk.CTkFont(size=13, weight="bold"),
                 command=self.open_pdf_dialog,
             )
             btn_new_tab.pack(side="left", padx=(2, 0))
@@ -1989,19 +2306,40 @@ class ReaderToolbarMixin:
             self.measure_bar, self.tts_bar, self.find_bar,
         )
         if self.is_fullscreen:
+            self._ribbon_flyout_open = False
+            self._cancel_hide_ribbon_flyout()
+            if self.toolbar.winfo_manager() == "place":
+                self.toolbar.place_forget()
             for bar in (self.ribbon_tabs_bar, self.toolbar, *all_sub):
                 if bar.winfo_manager():
                     bar.pack_forget()
             return
 
-        if not self.ribbon_tabs_bar.winfo_manager():
-            self.ribbon_tabs_bar.pack(fill="x", side="top", before=self.paned_window)
-        if not self.toolbar.winfo_manager():
-            self.toolbar.pack(fill="x", side="top", before=self.paned_window)
-
         for bar in all_sub:
             if bar.winfo_manager():
                 bar.pack_forget()
+
+        if not self.ribbon_tabs_bar.winfo_manager():
+            self.ribbon_tabs_bar.pack(fill="x", side="top", before=self.paned_window)
+
+        show_pinned_ribbon = (
+            getattr(self, "_ui_toolbar_mode", "standard") == "standard"
+            and getattr(self, "_ribbon_pinned", True)
+        )
+        if show_pinned_ribbon:
+            self._ribbon_flyout_open = False
+            if self.toolbar.winfo_manager() == "place":
+                self.toolbar.place_forget()
+            self.toolbar.pack(fill="x", side="top", before=self.paned_window)
+        else:
+            if self.toolbar.winfo_manager() == "pack":
+                self.toolbar.pack_forget()
+            if getattr(self, "_ui_toolbar_mode", "standard") == "compact" or not getattr(self, "_ribbon_flyout_open", False):
+                if self.toolbar.winfo_manager() == "place":
+                    self.toolbar.place_forget()
+                self._ribbon_flyout_open = False
+            else:
+                self._position_ribbon_flyout()
 
         if self._tab_order:
             self.tab_bar.pack(fill="x", side="top", before=self.paned_window)
@@ -2020,6 +2358,9 @@ class ReaderToolbarMixin:
 
         if self._find_bar_visible:
             self.find_bar.pack(fill="x", side="top", before=self.paned_window)
+
+        if getattr(self, "_ribbon_flyout_open", False):
+            self.toolbar.lift()
 
     def toggle_find_bar(self):
         if self._find_bar_visible:
@@ -2072,6 +2413,7 @@ class ReaderToolbarMixin:
             ("btn_shape_eraser", COLORS["sand_bg"]),
             ("btn_draw_eraser", "transparent"),
             ("btn_home_eraser", "transparent"),
+            ("btn_compact_eraser", "transparent"),
         ):
             btn = getattr(self, btn_attr, None)
             if btn is not None:
@@ -2162,6 +2504,9 @@ class ReaderToolbarMixin:
         }
         for m, btn in mapping.items():
             self._style_action_btn(btn, m == mode, inactive_fg="transparent")
+        for cm_k, c_btn in getattr(self, "_compact_mode_btns", {}).items():
+            if c_btn.winfo_exists():
+                self._style_action_btn(c_btn, cm_k == mode, inactive_fg="transparent")
 
         if getattr(self, "_home_snap_btn", None) is not None:
             self._style_action_btn(self._home_snap_btn, mode == "snapshot", inactive_fg="transparent")
