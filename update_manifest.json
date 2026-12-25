@@ -1,12 +1,24 @@
 {
-  "version": "3.7.3",
+  "version": "3.8.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-25 19:56 UTC",
-  "notes": "v3.7.3: Yeni belgeler artik otomatik Surekli Kayan Sayfa (continuous + width) modunda acilir; alt sag sayfa/yakinlastirma barinin ikonlari (22x22) ve puntolari buyutuldu; Gezinme -> Icindekiler basliklari kapali (collapse) olarak acilir; acik, dolgulu ve cift oklarin asiri buyuk uclari ~3x kucultulerek orantili vektor /AP/N ok baslarina kavusturuldu.",
+  "published_at": "2026-12-25 21:31 UTC",
+  "notes": "AES-256 PDF Şifreleme & Parola Kaldırma; İki PDF Karşılaştırma (Ctrl+Shift+D); Windows Masaüstü İlk Sayfa Küçük Resim Önizlemesi; Sayfalar Arası Kesintisiz Metin Seçimi; 1024px Yüksek Çözünürlüklü Uygulama İkonu; JPEG Sansür Ctrl+Z ve Çoklu Sekme Optimizasyonu",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "a3949755d6bee326d36f2fe62807147ab14615140a679f89923c7a600bc2046e",
-  "patch_size": 476847,
+  "patch_sha256": "0ad06518c68a23f0beb55a0e8e25ff22c16133f658b9e0b395e6cff35a407ae8",
+  "patch_size": 664372,
   "release_history": [
+    {
+      "version": "3.8.0",
+      "date": "2026-12-26",
+      "title": "AES-256 PDF Şifreleme, İki PDF Karşılaştırma, Masaüstü İlk Sayfa Önizlemesi, Sayfalar Arası Seçim & Derin Optimizasyon",
+      "highlights": [
+        "PDF Şifreleme & Parola Kaldırma (AES-256): Dosya menüsü, Form & İmza şeridi ve Araçlar → Şifrele / Kaldır sekmesiyle PDF'lere 256-bit AES açılış parolası ve yazdırma/kopyalama/düzenleme izin kısıtlamaları ekleme veya mevcut parola/kısıtlamaları atomik kayıtla kaldırma özelliği eklendi.",
+        "İki PDF Karşılaştırma (Görsel & Metin Farkları — Ctrl+Shift+D): İki PDF sürümünü yan yana senkronize kaydırma, kırmızı/yeşil piksel fark vurgusu, üst üste bindirme (overlay) görünümü, Önceki/Sonraki Fark gezgini, renkli satır bazlı metin farkları ve Markdown/TXT rapor çıktısıyla karşılaştırma penceresi eklendi.",
+        "Windows Masaüstü & Dosya Gezgini İlk Sayfa Önizlemesi: Yerel 64-bit Windows Shell IThumbnailProvider bileşeni (PdfProThumbProvider.dll, DllHost.exe izole süreci) ile masaüstü ve klasörlerdeki PDF dosyalarının ilk sayfası sağ alt köşede küçük uygulama rozetiyle birlikte canlı küçük resim olarak gösterilir.",
+        "Sayfalar Arası Kesintisiz Metin Seçimi & Ultra-Net 1024px Uygulama İkonu: Sürekli kaydırma modunda sayfalar arası sürükleme, basılı tutarken tekerlekle seçim uzatma, Shift+Tık ile çok sayfalı seçim genişletme, kaydırma ve yakınlaştırmada seçimi koruma ve sayfa sonu tireli kelimeleri akıllı birleştirme eklendi; uygulama logosu 2048px süper-örneklemeli 1024×1024 PNG ve 9 katmanlı (16–256px) keskin ICO olarak yenilendi.",
+        "Derin Hata & Optimizasyon Paketi: Taranmış/JPEG sayfalarda piksel sansürleme (Redaction) sonrası Ctrl+Z ile orijinal görüntü akışını birebir geri yükleme (Image/Form XObject raw stream), çoklu sekmede pasif metin/projeksiyon önbellek budaması, çevrimdışı tek karakterli tablo hücreleri için çapa destekli OCR kurtarma, dosya tutamacı güvenliği ve Tam Koyu tema iyileştirmeleri uygulandı."
+      ]
+    },
     {
       "version": "3.7.3",
       "date": "2026-12-25",
@@ -224,6 +236,6 @@
     }
   ],
   "installer_url": "https://github.com/EnesAKTASs/PDF-Duzenleyici-Pro/releases/latest/download/PDF_Duzenleyici_Pro_Kurulum.exe",
-  "installer_sha256": "b88af7777ad24df8522407750c849984f5ad7ba39b7c2d432aac5ad0b904a5a7",
-  "installer_size": 77848576
+  "installer_sha256": "9f78bb27f3f14d966f481a357c990b5c3bd7fbd5b104e9b7ba0ed9bfdef4830d",
+  "installer_size": 78221312
 }

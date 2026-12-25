@@ -8,7 +8,7 @@ import shutil
 import sys
 
 # Bu sabitler PyInstaller ile EXE derlendiği andaki gömülü çekirdek sürümü temsil eder.
-_BUILTIN_VERSION = "3.4.0"
+_BUILTIN_VERSION = "3.8.0"
 _BUILTIN_RUNTIME = "2.2.0"
 
 os.environ["PDFPRO_BUILTIN_VERSION"] = _BUILTIN_VERSION

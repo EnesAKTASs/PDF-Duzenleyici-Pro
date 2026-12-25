@@ -858,10 +858,10 @@ class ReaderLayoutMixin:
             width=34,
             height=30,
             corner_radius=7,
-            fg_color="#F0F9FF",
-            hover_color="#E0F2FE",
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
             border_width=1,
-            border_color="#BAE6FD",
+            border_color=COLORS["sand_border"],
         )
         btn_rot.pack(side="left", padx=(1, 2))
         ModernTooltip(btn_rot, "Aktif sayfayı 90° sağa döndür", position="top")
@@ -991,7 +991,7 @@ class ReaderLayoutMixin:
             text_color=COLORS["sand_text"],
         )
         btn_fit.pack(side="left", padx=(2, 0))
-        self._bottom_sand_btns = [btn_prev, btn_next, btn_zoom_out, btn_zoom_in, btn_fit]
+        self._bottom_sand_btns = [btn_prev, btn_next, btn_rot, btn_zoom_out, btn_zoom_in, btn_fit]
         self._bottom_dividers = getattr(self, "_bottom_dividers", [])
         ModernTooltip(btn_fit, "Sayfayı ekrana sığdırıp ortala", position="top")
 

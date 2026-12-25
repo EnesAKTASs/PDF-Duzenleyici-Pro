@@ -528,6 +528,14 @@ class ReaderToolbarMixin:
             text_color=COLORS["tools_text"], hover_color=COLORS["tools_bg"],
         )
         _make_menu_row(
+            "PDF Şifrele / Parola Kaldır", "pdf_security", self.open_pdf_security_tool,
+            text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"],
+        )
+        _make_menu_row(
+            "İki PDF Karşılaştır", "pdf_compare", self.open_pdf_compare_dialog,
+            shortcut="Ctrl+Shift+D", text_color=COLORS["text_main"], hover_color=COLORS["tab_hover"],
+        )
+        _make_menu_row(
             "Güncellemeleri Denetle", "update", self.open_update_dialog,
             text_color=COLORS["update_btn_text"], hover_color=COLORS["update_btn_bg"],
         )
@@ -601,7 +609,7 @@ class ReaderToolbarMixin:
                 anchor="w",
                 font=ctk.CTkFont(family=FONT_FAMILY, size=11),
                 fg_color="transparent",
-                hover_color="#F3EFEA",
+                hover_color=COLORS["tab_hover"],
                 text_color=COLORS["text_main"],
             )
             btn.pack(fill="x", pady=1)
@@ -782,6 +790,10 @@ class ReaderToolbarMixin:
             g_view, "Döndür", "rotate", self.rotate_current_view,
             width=62, tooltip="Aktif sayfayı 90° sağa döndür",
         )
+        self._make_ribbon_big_btn(
+            g_view, "İki PDF\nKarşılaştır", "pdf_compare", self.open_pdf_compare_dialog,
+            width=74, tooltip="İki PDF dosyasını yan yana görsel ve metin farklarıyla karşılaştır (Ctrl+Shift+D)",
+        )
 
         # Grup 5: Yapay Zekâ
         g_ai = self._make_ribbon_group(panel, "Yapay Zekâ", has_sep=False)
@@ -793,14 +805,12 @@ class ReaderToolbarMixin:
             g_ai, "El Yazısı\nOCR", "handwriting_ocr", self.start_handwriting_crop_mode,
             width=68, tooltip="El yazısı notları AI ile seçip düz metne çevir (Ctrl+Shift+H)",
         )
-        ready = self.translation_config.is_ready()
         self.btn_translate_cfg = self._make_ribbon_big_btn(
             g_ai, "AI\nAyarları", "translate", self.open_translation_settings,
             width=70, tooltip="Yapay Zekâ Çeviri Ayarları (API Key / Ollama / Model)", active=False,
         )
-        if ready:
-            self.btn_translate_cfg.configure(fg_color="#EEF2FF", hover_color="#E0E7FF", border_width=1, border_color="#C7D2FE")
         self._translate_cfg_btns.append(self.btn_translate_cfg)
+        self._sync_translate_cfg_btn_styles()
 
     def _build_ribbon_comment_tab(self):
         panel = ctk.CTkFrame(self._ribbon_inner, height=10, fg_color="transparent")
@@ -837,14 +847,12 @@ class ReaderToolbarMixin:
             g_ai, "AI Çevir\n(Ctrl+T)", "translate", self.translate_current_selection,
             width=76, tooltip="Seçili metni Yapay Zekâ ile çevir",
         )
-        ready = self.translation_config.is_ready()
         btn_c_cfg = self._make_ribbon_big_btn(
             g_ai, "AI\nAyarları", "translate", self.open_translation_settings,
             width=70, tooltip="Yapay Zekâ Çeviri Ayarları (API Key / Ollama / Model)",
         )
-        if ready:
-            btn_c_cfg.configure(fg_color="#EEF2FF", hover_color="#E0E7FF", border_width=1, border_color="#C7D2FE")
         self._translate_cfg_btns.append(btn_c_cfg)
+        self._sync_translate_cfg_btn_styles()
 
         g_ocr = self._make_ribbon_group(panel, "Metin Tanıma (OCR)")
         self._make_ribbon_big_btn(
@@ -951,6 +959,10 @@ class ReaderToolbarMixin:
         self._make_ribbon_big_btn(
             g_fin, "Gizli Veri\nTemizle", "clean_meta", self.scrub_current_metadata,
             width=78, tooltip="Belge yazarı, uygulama ve gizli XMP metadata bilgilerini temizle",
+        )
+        self._make_ribbon_big_btn(
+            g_fin, "Şifrele /\nParola", "pdf_security", self.open_pdf_security_tool,
+            width=74, tooltip="AES-256 ile PDF'e açılış veya izin parolası ekle ya da mevcut parolayı kaldır",
         )
 
     def _build_ribbon_draw_tab(self):
@@ -1113,9 +1125,33 @@ class ReaderToolbarMixin:
             active=getattr(self, "_ui_toolbar_mode", "standard") == "compact",
         )
         self._make_ribbon_big_btn(
+            g_upd, "İki PDF\nKarşılaştır", "pdf_compare", self.open_pdf_compare_dialog,
+            width=76, tooltip="İki PDF sürümünü yan yana senkronize görsel ve metin farklarıyla karşılaştır (Ctrl+Shift+D)",
+        )
+        self._make_ribbon_big_btn(
             g_upd, "Güncellemeleri\nDenetle", "update", self.open_update_dialog,
             width=98, tooltip="Yeni bir sürüm olup olmadığını uzaktan kontrol et ve tek tıkla indir",
         )
+
+    def _sync_translate_cfg_btn_styles(self):
+        ready = self.translation_config.is_ready()
+        is_dark = getattr(self, "app_ui_theme", "cream") == "dark"
+        for btn in getattr(self, "_translate_cfg_btns", ()):
+            try:
+                if not btn.winfo_exists():
+                    continue
+                if ready:
+                    btn.configure(
+                        fg_color="#1E293B" if is_dark else "#EEF2FF",
+                        hover_color="#334155" if is_dark else "#E0E7FF",
+                        border_width=1,
+                        border_color="#6366F1" if is_dark else "#C7D2FE",
+                        text_color=COLORS["text_main"],
+                    )
+                else:
+                    self._style_action_btn(btn, False, inactive_fg="transparent")
+            except Exception:
+                pass
 
     def _on_ribbon_header_configure(self, _event=None):
         if getattr(self, "_app_closing", False):

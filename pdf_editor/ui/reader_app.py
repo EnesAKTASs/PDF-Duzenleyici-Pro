@@ -178,6 +178,7 @@ class SumatraPDFReaderApp(
         # Metin Seçim, Taşıma ve Arama Motoru
         self._rendered_pages: list[dict] = []
         self._sel_start_info: tuple[int, int] | None = None
+        self._sel_anchor: tuple[int, int] | None = None
         self._press_pos: tuple[float, float, int, int] | None = None
         self._last_sel_range: tuple[int, int, int] | None = None
         self._last_sel_page_and_range: tuple[int, int, int] | None = None
@@ -216,6 +217,7 @@ class SumatraPDFReaderApp(
         self._trans_dialog: TranslationSettingsDialog | None = None
         self._print_dialog: PrintDialog | None = None
         self._handwriting_dialog: HandwritingOcrDialog | None = None
+        self._compare_dialog: PDFCompareDialog | None = None
         self._widget_popup: InlineWidgetEditorPopup | None = None
         self._snapshot_toast: SnapshotToastPopup | None = None
         self._signature_store = SignatureStore()
@@ -283,6 +285,7 @@ class SumatraPDFReaderApp(
         if sys.platform == "win32":
             self._startup_jobs.append(self.after(200, self._setup_windows_drag_drop))
             self._startup_jobs.append(self.after(750, prewarm_ocr_daemon))
+            self._startup_jobs.append(self.after(1400, self._register_shell_pdf_thumbnails_bg))
         self._startup_jobs.append(self.after(400, self._mark_overlay_boot_healthy))
         self._startup_jobs.append(self.after(2200, self._silent_check_updates_on_startup))
         if initial_pdf and os.path.isfile(initial_pdf):
@@ -355,6 +358,20 @@ class SumatraPDFReaderApp(
             mark_overlay_boot_healthy()
         except Exception:
             pass
+
+    def _register_shell_pdf_thumbnails_bg(self):
+        if getattr(self, "_app_closing", False) or not self.winfo_exists():
+            return
+
+        def _worker():
+            try:
+                from pdf_editor.services.shell_thumbnail import ensure_pdf_thumbnail_handler_registered
+
+                ensure_pdf_thumbnail_handler_registered(notify_shell=True)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, name="pdfpro-shell-thumb", daemon=True).start()
 
     def _apply_window_icon(self):
         try:

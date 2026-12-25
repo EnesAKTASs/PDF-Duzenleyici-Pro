@@ -11,6 +11,7 @@ from pdf_editor.config.theme import (
     TAB_CONVERT_TITLE,
     TAB_GRID_TITLE,
     TAB_MERGE_TITLE,
+    TAB_SECURITY_TITLE,
     TAB_WATERMARK_TITLE,
     get_resource_path,
 )
@@ -19,6 +20,7 @@ from pdf_editor.ui.tools.tab_compress import CompressTab
 from pdf_editor.ui.tools.tab_convert import ConvertTab
 from pdf_editor.ui.tools.tab_grid import GridArrangeTab
 from pdf_editor.ui.tools.tab_merge import MergeTab
+from pdf_editor.ui.tools.tab_security import SecurityTab
 from pdf_editor.ui.tools.tab_watermark import WatermarkTab
 from pdf_editor.ui.widgets import UiDispatcher
 
@@ -72,6 +74,7 @@ class PDFToolsWindow(ctk.CTkToplevel):
         self.tab_compress = self.tabview.add(TAB_COMPRESS_TITLE)
         self.tab_convert = self.tabview.add(TAB_CONVERT_TITLE)
         self.tab_watermark = self.tabview.add(TAB_WATERMARK_TITLE)
+        self.tab_security = self.tabview.add(TAB_SECURITY_TITLE)
 
         self.active_tab_name = TAB_GRID_TITLE
 
@@ -90,6 +93,7 @@ class PDFToolsWindow(ctk.CTkToplevel):
         self._compress_tab: CompressTab | None = None
         self._convert_tab: ConvertTab | None = None
         self._watermark_tab: WatermarkTab | None = None
+        self._security_tab: SecurityTab | None = None
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bring_to_front()
@@ -129,6 +133,12 @@ class PDFToolsWindow(ctk.CTkToplevel):
             self._watermark_tab = WatermarkTab(self.tab_watermark, self.set_status, window=self)
         return self._watermark_tab
 
+    @property
+    def security_tab(self) -> SecurityTab:
+        if self._security_tab is None:
+            self._security_tab = SecurityTab(self.tab_security, self, self.set_status)
+        return self._security_tab
+
     def _ensure_tab_built(self, tab_title: str):
         if tab_title == TAB_MERGE_TITLE:
             _ = self.merge_tab
@@ -138,6 +148,8 @@ class PDFToolsWindow(ctk.CTkToplevel):
             _ = self.convert_tab
         elif tab_title == TAB_WATERMARK_TITLE:
             _ = self.watermark_tab
+        elif tab_title == TAB_SECURITY_TITLE:
+            _ = self.security_tab
 
     def _cancel_window_jobs(self):
         for attr in ("_front_job", "_topmost_job", "_crisp_icon_job"):
@@ -217,6 +229,7 @@ class PDFToolsWindow(ctk.CTkToplevel):
             or (self._compress_tab is not None and (self._compress_tab.is_analyzing or self._compress_tab.is_compressing))
             or (self._convert_tab is not None and self._convert_tab.is_converting)
             or (self._watermark_tab is not None and self._watermark_tab.is_applying_wm)
+            or (self._security_tab is not None and self._security_tab.is_working)
         )
 
     def _on_close(self):

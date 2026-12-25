@@ -693,6 +693,35 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.polygon([(52, 8), (54, 13), (59, 15), (54, 17), (52, 22), (50, 17), (45, 15), (50, 13)], fill="#F59E0B")
     set_icon("handwriting_ocr", im, 18, with_large=True)
 
+    # PDF Şifrele / Parola Kaldır (Zümrüt Kalkan + Altın Asma Kilit)
+    im, d = _new_icon_canvas()
+    d.polygon(
+        [(32, 6), (54, 14), (52, 34), (44, 49), (32, 58), (20, 49), (12, 34), (10, 14)],
+        fill="#ECFDF5",
+        outline="#059669",
+        width=3,
+    )
+    d.arc([23, 16, 41, 34], start=180, end=360, fill="#B45309", width=4)
+    d.rounded_rectangle([20, 27, 44, 46], radius=5, fill="#F59E0B", outline="#B45309", width=3)
+    d.ellipse([30, 33, 34, 37], fill="#451A03")
+    d.line([32, 37, 32, 42], fill="#451A03", width=3)
+    set_icon("pdf_security", im, 18, with_large=True)
+
+    # İki PDF Karşılaştır (Yan Yana İki Sayfa + Kırmızı/Yeşil Fark Çubukları + Oklar)
+    im, d = _new_icon_canvas()
+    d.rounded_rectangle([6, 10, 31, 52], radius=5, fill="#FFFFFF", outline="#64748B", width=3)
+    d.line([11, 19, 25, 19], fill="#94A3B8", width=3)
+    d.line([11, 27, 26, 27], fill="#EF4444", width=4)
+    d.line([11, 35, 23, 35], fill="#94A3B8", width=3)
+    d.rounded_rectangle([33, 12, 58, 54], radius=5, fill="#EFF6FF", outline="#2563EB", width=3)
+    d.line([38, 21, 52, 21], fill="#93C5FD", width=3)
+    d.line([38, 29, 53, 29], fill="#10B981", width=4)
+    d.line([38, 37, 50, 37], fill="#93C5FD", width=3)
+    d.ellipse([23, 38, 41, 56], fill="#EA580C", outline="#FFFFFF", width=2)
+    d.line([27, 47, 37, 47], fill="#FFFFFF", width=3)
+    d.polygon([(38, 47), (34, 43), (34, 51)], fill="#FFFFFF")
+    set_icon("pdf_compare", im, 18, with_large=True)
+
     _RESIZED_ICON_PIL_CACHE = {
         k: (v._light_image, int(v._size[0]))
         for k, v in icons.items()

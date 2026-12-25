@@ -117,7 +117,7 @@ class ReaderViewportMixin:
             return
         self._close_sticky_popup()
         self._close_freetext_editor()
-        self._close_selection_toolbar()
+        self._clear_selection()
         p_idx = self.current_page
         before = self._capture_pages_for_history([p_idx], include_contents=False)
         page = self.doc[p_idx]
@@ -224,6 +224,22 @@ class ReaderViewportMixin:
         if self.doc is None or self.total_pages == 0:
             return
 
+        preserved_spans = [
+            (p_i, lo_i, hi_i)
+            for (p_i, lo_i, hi_i) in self._last_sel_spans
+            if 0 <= p_i < self.total_pages
+        ]
+        preserved_page_range = (
+            self._last_sel_page_and_range
+            if (self._last_sel_page_and_range is not None and 0 <= self._last_sel_page_and_range[0] < self.total_pages)
+            else None
+        )
+        preserved_anchor = (
+            self._sel_anchor
+            if (getattr(self, "_sel_anchor", None) is not None and 0 <= self._sel_anchor[0] < self.total_pages)
+            else None
+        )
+
         self._cancel_sel_drag_job()
         self._close_selection_toolbar()
         self._rendered_photos.clear()
@@ -236,7 +252,7 @@ class ReaderViewportMixin:
         self._sel_start_info = None
         self._last_sel_range = None
         self._last_sel_page_and_range = None
-        self._last_sel_spans.clear()
+        self._last_sel_spans = []
         self._drawn_sel_sig = None
         self._last_hover_xref = None
         self._last_hover_link = None
@@ -281,6 +297,17 @@ class ReaderViewportMixin:
 
         self._render_find_highlights()
         self._draw_interactive_overlays()
+        if preserved_spans:
+            self._last_sel_spans = preserved_spans
+            self._last_sel_page_and_range = preserved_page_range or preserved_spans[0]
+            self._sel_anchor = preserved_anchor
+            first_vis = next(
+                (i for i, pe in enumerate(self._rendered_pages) if pe["page_idx"] == preserved_spans[0][0]),
+                None,
+            )
+            if first_vis is not None:
+                self._last_sel_range = (first_vis, preserved_spans[0][1], preserved_spans[0][2])
+            self._highlight_selection_spans(preserved_spans)
         self._update_page_indicator(self.current_page)
 
     def _draw_page_shadow_and_image(
@@ -602,9 +629,6 @@ class ReaderViewportMixin:
             self._sel_overlay_photo = None
             self._sel_overlay_photos.clear()
             self._drawn_sel_sig = None
-            self._last_sel_range = None
-            self._last_sel_page_and_range = None
-            self._last_sel_spans.clear()
             self._sel_start_info = None
             self.canvas.delete("all")
 
@@ -632,3 +656,5 @@ class ReaderViewportMixin:
         self._rendered_photos = [self._continuous_page_photos[i] for i in target_indices if i in self._continuous_page_photos]
         self._render_find_highlights()
         self._draw_interactive_overlays()
+        if self._last_sel_spans:
+            self._highlight_selection_spans(self._last_sel_spans)

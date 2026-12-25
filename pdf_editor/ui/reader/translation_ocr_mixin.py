@@ -27,13 +27,8 @@ class ReaderTranslationOcrMixin:
         )
 
     def _on_translation_settings_saved(self):
-        ready = self.translation_config.is_ready()
-        for btn in getattr(self, "_translate_cfg_btns", [self.btn_translate_cfg]):
-            btn.configure(
-                fg_color="#EEF2FF" if ready else COLORS["sand_bg"],
-                hover_color="#E0E7FF" if ready else COLORS["sand_hover"],
-                border_color="#C7D2FE" if ready else COLORS["sand_border"],
-            )
+        if hasattr(self, "_sync_translate_cfg_btn_styles"):
+            self._sync_translate_cfg_btn_styles()
         pid = self.translation_config.active_provider
         model = self.translation_config.get_provider_config(pid).get("model", "")
         self.status_label.configure(text=f"✓ Çeviri ayarları güncellendi ({TRANSLATOR_PROVIDERS[pid]['label']} • {model}).")
@@ -450,13 +445,23 @@ class ReaderTranslationOcrMixin:
             messagebox.showerror("Hata", f"İşaretleme eklenemedi:\n{e}")
 
     def _create_sticky_at_selection(self):
-        if self.doc is None or self._last_sel_page_and_range is None:
+        if self.doc is None:
             return
-        sel_page_or_idx, _, hi = self._last_sel_page_and_range
-        p_entry = self._get_rendered_page_by_id(sel_page_or_idx)
-        if p_entry is None and 0 <= sel_page_or_idx < len(self._rendered_pages):
-            p_entry = self._rendered_pages[sel_page_or_idx]
-        if p_entry is None:
+        p_entry = None
+        hi = 0
+        if self._last_sel_spans:
+            for sp_page, _sp_lo, sp_hi in reversed(self._last_sel_spans):
+                cand = self._get_rendered_page_by_id(sp_page)
+                if cand is not None and cand.get("chars"):
+                    p_entry = cand
+                    hi = sp_hi
+                    break
+        if p_entry is None and self._last_sel_page_and_range is not None:
+            sel_page_or_idx, _, hi = self._last_sel_page_and_range
+            p_entry = self._get_rendered_page_by_id(sel_page_or_idx)
+            if p_entry is None and 0 <= sel_page_or_idx < len(self._rendered_pages):
+                p_entry = self._rendered_pages[sel_page_or_idx]
+        if p_entry is None or not p_entry.get("chars"):
             return
         end_c = p_entry["chars"][min(hi, len(p_entry["chars"]) - 1)]
         cx, cy = end_c[2] + 6, (end_c[1] + end_c[3]) * 0.5
@@ -1251,6 +1256,8 @@ class ReaderTranslationOcrMixin:
         _bind_ctrl("t", self.translate_current_selection)
         self.bind("<Control-Shift-H>", lambda _e: self.start_handwriting_crop_mode())
         self.bind("<Control-Shift-h>", lambda _e: self.start_handwriting_crop_mode())
+        self.bind("<Control-Shift-D>", lambda _e: self.open_pdf_compare_dialog())
+        self.bind("<Control-Shift-d>", lambda _e: self.open_pdf_compare_dialog())
         _bind_ctrl("d", self.cycle_reading_theme)
         _bind_ctrl("g", self._focus_page_entry)
         self.bind("<Control-0>", lambda _e: self.set_fit_to_page())
@@ -1363,7 +1370,20 @@ class ReaderTranslationOcrMixin:
             if steps != 0:
                 self._wheel_accum -= steps * 60
                 self.canvas.yview_scroll(-steps, "units")
-                self._schedule_continuous_sync()
+                if self._sel_start_info is not None and self.interaction_mode == "select":
+                    self._sync_continuous_visible_pages(force=False)
+                    cx = self.canvas.canvasx(getattr(event, "x", 0))
+                    cy = self.canvas.canvasy(getattr(event, "y", 0))
+                    hit = self._find_drag_target_char(cx, cy)
+                    if hit is not None:
+                        p0, c0 = self._sel_start_info
+                        spans = compute_selection_spans(p0, c0, hit[0], hit[1], self._page_raw_char_count)
+                        if spans and spans != self._last_sel_spans:
+                            self._last_sel_spans = spans
+                            self._last_sel_page_and_range = spans[0]
+                            self._highlight_selection_spans(spans)
+                else:
+                    self._schedule_continuous_sync()
             return
 
         steps = int(self._wheel_accum / 90)
@@ -1433,6 +1453,64 @@ class ReaderTranslationOcrMixin:
                     win.tabview.set(TAB_GRID_TITLE)
                     win.active_tab_name = TAB_GRID_TITLE
                 win.bring_to_front()
+
+    def open_pdf_security_tool(self, mode: str | None = None):
+        self.open_pdf_tools_window(auto_ask=False)
+        win = self.tools_window
+        if win is None or not win.winfo_exists():
+            return
+        sec_tab = win.security_tab
+        win.tabview.set(TAB_SECURITY_TITLE)
+        win.active_tab_name = TAB_SECURITY_TITLE
+        active_path = (
+            self.doc_path
+            if (self.doc is not None and self.doc_path and os.path.isfile(self.doc_path))
+            else None
+        )
+        if active_path and not sec_tab.is_working:
+            if not sec_tab.selected_path or not is_same_path(sec_tab.selected_path, active_path):
+                sec_tab.load_pdf_from_path(active_path, password=self._doc_password)
+        if mode in ("encrypt", "decrypt"):
+            sec_tab.set_mode(mode)
+        win.bring_to_front()
+        return sec_tab
+
+    def open_pdf_compare_dialog(self):
+        existing = getattr(self, "_compare_dialog", None)
+        if existing is not None and existing.winfo_exists():
+            try:
+                existing.lift()
+                existing.focus_force()
+            except Exception:
+                pass
+            return existing
+
+        path_a = (
+            self.doc_path
+            if (self.doc is not None and self.doc_path and os.path.isfile(self.doc_path))
+            else None
+        )
+        pw_a = self._doc_password if path_a else None
+        path_b = None
+        pw_b = None
+        for tid in self._tab_order:
+            if tid == self._active_tab_id:
+                continue
+            cand_p = self._tabs.get(tid, {}).get("doc_path")
+            if cand_p and os.path.isfile(cand_p) and (not path_a or not is_same_path(cand_p, path_a)):
+                path_b = cand_p
+                pw_b = self._tabs.get(tid, {}).get("doc_password")
+                break
+
+        dlg = PDFCompareDialog(
+            self,
+            initial_path_a=path_a,
+            initial_pw_a=pw_a,
+            initial_path_b=path_b,
+            initial_pw_b=pw_b,
+        )
+        self._compare_dialog = dlg
+        return dlg
 
     # ======================== 13. UZAKTAN GÜNCELLEME MERKEZİ ========================
     def _open_remote_updater_window(self):

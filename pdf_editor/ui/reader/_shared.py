@@ -7,6 +7,7 @@ import ctypes.wintypes as wintypes
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -34,6 +35,7 @@ from pdf_editor.config.theme import (
     SHAPE_TOOL_SPECS,
     STICKY_THEMES,
     TAB_GRID_TITLE,
+    TAB_SECURITY_TITLE,
     UI_THEMES,
     apply_ui_palette,
     get_resource_path,
@@ -183,6 +185,7 @@ from pdf_editor.ui.translation_dialog import TranslationSettingsDialog
 from pdf_editor.ui.update_dialog import RemoteUpdateDialog
 from pdf_editor.ui.print_dialog import PrintDialog
 from pdf_editor.ui.handwriting_dialog import HandwritingOcrDialog
+from pdf_editor.ui.compare_dialog import PDFCompareDialog
 from pdf_editor.ui.widgets import ModernTooltip, UiDispatcher
 
 ctk.set_appearance_mode("Light")
@@ -250,6 +253,7 @@ __all__ = [
     "PEN_NIB_SPECS",
     "PEN_NIB_TYPES",
     "PEN_THICKNESS_PRESETS",
+    "PDFCompareDialog",
     "PageSnapshot",
     "PrintDialog",
     "READING_THEMES",
@@ -269,6 +273,7 @@ __all__ = [
     "StampPickerDialog",
     "StickyBubblePopup",
     "TAB_GRID_TITLE",
+    "TAB_SECURITY_TITLE",
     "THUMB_BATCH_SIZE",
     "TRANSLATION_DIRECTIONS",
     "TRANSLATOR_PROVIDERS",
@@ -364,6 +369,7 @@ __all__ = [
     "project_page_text",
     "prompt_pdf_password",
     "pymupdf",
+    "re",
     "redact_pdf_regions",
     "render_page_thumbnail_pil",
     "render_region_for_table_ocr",

@@ -12,9 +12,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+import re
 import pymupdf
 
 _logger = logging.getLogger(__name__)
+_HISTORY_XREF_RE = re.compile(r"(\d+)\s+0\s+R")
+_MAX_SNAPSHOT_IMAGE_STREAM_BYTES = 24 * 1024 * 1024
 
 
 @dataclass
@@ -30,6 +33,7 @@ class PageSnapshot:
     freetext_entries: dict[int, dict]
     rotation: int
     approx_bytes: int = 0
+    raw_streams: dict[int, bytes] = field(default_factory=dict)
 
 
 @dataclass
@@ -90,29 +94,75 @@ def capture_page_snapshot(
                         extra_objs[fx] = doc.xref_object(fx)
 
     streams: dict[int, bytes] = {}
+    raw_streams: dict[int, bytes] = {}
     if include_contents:
         for cx in pg.get_contents() or ():
             try:
                 streams[cx] = doc.xref_stream(cx)
             except Exception:
                 _logger.debug("Sayfa content akışı okunamadı (xref=%s)", cx, exc_info=True)
-        # İç içe Form XObject sözlük/akışlarını da yakala (sansür ve sabitleme geri alımı için)
-        if res_kind == "xref":
+
+        # İç içe Form ve Image XObject (ve SMask) sözlük/akışlarını yakala:
+        # Böylece PDF_REDACT_IMAGE_PIXELS ile pikselleri sansürlenen taranmış/JPEG sayfalar bile Ctrl+Z ile birebir geri gelir.
+        visited_owners: set[int] = set()
+
+        def _backup_image_stream(img_xref: int):
+            if img_xref <= 0 or img_xref in raw_streams or not doc.xref_is_stream(img_xref):
+                return
             try:
-                fk, fv = doc.xref_get_key(rx, "XObject")
-                xobj_dict_str = fv if fk == "dict" else (doc.xref_object(_parse_xref_ref(fv)) if fk == "xref" and _parse_xref_ref(fv) else "")
-                if xobj_dict_str:
-                    import re as _re
-                    for m_x in _re.finditer(r"(\d+)\s+0\s+R", xobj_dict_str):
-                        xx = int(m_x.group(1))
-                        if xx <= 0 or xx in extra_objs:
-                            continue
-                        sub_k, sub_v = doc.xref_get_key(xx, "Subtype")
-                        if sub_v == "/Form" and doc.xref_is_stream(xx):
+                raw_b = doc.xref_stream_raw(img_xref)
+                if raw_b is not None and len(raw_b) <= _MAX_SNAPSHOT_IMAGE_STREAM_BYTES:
+                    extra_objs[img_xref] = doc.xref_object(img_xref)
+                    raw_streams[img_xref] = raw_b
+                sm_k, sm_v = doc.xref_get_key(img_xref, "SMask")
+                if sm_k == "xref":
+                    sm_x = _parse_xref_ref(sm_v)
+                    if sm_x is not None and sm_x not in raw_streams and doc.xref_is_stream(sm_x):
+                        sm_raw = doc.xref_stream_raw(sm_x)
+                        if sm_raw is not None and len(sm_raw) <= _MAX_SNAPSHOT_IMAGE_STREAM_BYTES:
+                            extra_objs[sm_x] = doc.xref_object(sm_x)
+                            raw_streams[sm_x] = sm_raw
+            except Exception:
+                _logger.debug("Image XObject yedeği alınamadı (xref=%s)", img_xref, exc_info=True)
+
+        def _collect_owner_xobjects(owner_xref: int, depth: int = 0):
+            if depth > 3 or owner_xref <= 0 or owner_xref in visited_owners:
+                return
+            visited_owners.add(owner_xref)
+            try:
+                r_k, r_v = doc.xref_get_key(owner_xref, "Resources")
+                if r_k == "xref":
+                    r_x = _parse_xref_ref(r_v)
+                    if r_x is not None and r_x not in extra_objs:
+                        extra_objs[r_x] = doc.xref_object(r_x)
+                xo_k, xo_v = doc.xref_get_key(owner_xref, "Resources/XObject")
+                xobj_dict_str = ""
+                if xo_k == "dict":
+                    xobj_dict_str = xo_v
+                elif xo_k == "xref":
+                    xo_x = _parse_xref_ref(xo_v)
+                    if xo_x is not None:
+                        if xo_x not in extra_objs:
+                            extra_objs[xo_x] = doc.xref_object(xo_x)
+                        xobj_dict_str = extra_objs[xo_x]
+                if not xobj_dict_str:
+                    return
+                for m_x in _HISTORY_XREF_RE.finditer(xobj_dict_str):
+                    xx = int(m_x.group(1))
+                    if xx <= 0:
+                        continue
+                    sub_k, sub_v = doc.xref_get_key(xx, "Subtype")
+                    if sub_v == "/Form" and doc.xref_is_stream(xx):
+                        if xx not in streams:
                             extra_objs[xx] = doc.xref_object(xx)
                             streams[xx] = doc.xref_stream(xx)
+                        _collect_owner_xobjects(xx, depth + 1)
+                    elif sub_v == "/Image":
+                        _backup_image_stream(xx)
             except Exception:
-                _logger.debug("Form XObject yedeği alınamadı", exc_info=True)
+                _logger.debug("XObject ağacı yedeklenemedi (owner=%s)", owner_xref, exc_info=True)
+
+        _collect_owner_xobjects(pxref, 0)
 
     annot_objs: dict[int, str] = {}
     annot_ap_streams: dict[int, tuple[str, bytes]] = {}
@@ -173,6 +223,7 @@ def capture_page_snapshot(
         len(page_obj)
         + sum(len(v) for v in extra_objs.values())
         + sum(len(v) for v in streams.values())
+        + sum(len(v) for v in raw_streams.values())
         + sum(len(v) for v in annot_objs.values())
         + sum(len(v[0]) + len(v[1]) for v in annot_ap_streams.values())
     )
@@ -188,6 +239,7 @@ def capture_page_snapshot(
         freetext_entries=freetext_entries,
         rotation=rotation,
         approx_bytes=approx,
+        raw_streams=raw_streams,
     )
 
 
@@ -222,6 +274,20 @@ def restore_page_snapshot(
             doc.update_stream(cx, decoded, compress=True)
         except Exception:
             _logger.warning("History restore: content stream güncellenemedi (xref=%s)", cx, exc_info=True)
+
+    for rx_s, raw_bytes in snap.raw_streams.items():
+        try:
+            # Önce ham akışı yaz, ardından /Filter (/DCTDecode vb.) sözlüğünü geri yükle ve MuPDF görüntü önbelleğini boşalt
+            doc.update_stream(rx_s, raw_bytes, compress=False)
+            if rx_s in snap.extra_objs:
+                doc.update_object(rx_s, snap.extra_objs[rx_s])
+        except Exception:
+            _logger.warning("History restore: raw image stream güncellenemedi (xref=%s)", rx_s, exc_info=True)
+    if snap.raw_streams:
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:
+            pass
 
     doc.update_object(snap.pxref, snap.page_obj)
     pg_reload = doc[snap.page_idx]

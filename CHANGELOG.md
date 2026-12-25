@@ -3,6 +3,14 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.8.0 — AES-256 PDF Şifreleme, İki PDF Karşılaştırma, Masaüstü İlk Sayfa Önizlemesi, Sayfalar Arası Seçim & Derin Optimizasyon (2026-12-26)
+
+- PDF Şifreleme & Parola Kaldırma (AES-256): Dosya menüsü, Form & İmza şeridi ve Araçlar → Şifrele / Kaldır sekmesiyle PDF'lere 256-bit AES açılış parolası ve yazdırma/kopyalama/düzenleme izin kısıtlamaları ekleme veya mevcut parola/kısıtlamaları atomik kayıtla kaldırma özelliği eklendi.
+- İki PDF Karşılaştırma (Görsel & Metin Farkları — Ctrl+Shift+D): İki PDF sürümünü yan yana senkronize kaydırma, kırmızı/yeşil piksel fark vurgusu, üst üste bindirme (overlay) görünümü, Önceki/Sonraki Fark gezgini, renkli satır bazlı metin farkları ve Markdown/TXT rapor çıktısıyla karşılaştırma penceresi eklendi.
+- Windows Masaüstü & Dosya Gezgini İlk Sayfa Önizlemesi: Yerel 64-bit Windows Shell IThumbnailProvider bileşeni (PdfProThumbProvider.dll, DllHost.exe izole süreci) ile masaüstü ve klasörlerdeki PDF dosyalarının ilk sayfası sağ alt köşede küçük uygulama rozetiyle birlikte canlı küçük resim olarak gösterilir.
+- Sayfalar Arası Kesintisiz Metin Seçimi & Ultra-Net 1024px Uygulama İkonu: Sürekli kaydırma modunda sayfalar arası sürükleme, basılı tutarken tekerlekle seçim uzatma, Shift+Tık ile çok sayfalı seçim genişletme, kaydırma ve yakınlaştırmada seçimi koruma ve sayfa sonu tireli kelimeleri akıllı birleştirme eklendi; uygulama logosu 2048px süper-örneklemeli 1024×1024 PNG ve 9 katmanlı (16–256px) keskin ICO olarak yenilendi.
+- Derin Hata & Optimizasyon Paketi: Taranmış/JPEG sayfalarda piksel sansürleme (Redaction) sonrası Ctrl+Z ile orijinal görüntü akışını birebir geri yükleme (Image/Form XObject raw stream), çoklu sekmede pasif metin/projeksiyon önbellek budaması, çevrimdışı tek karakterli tablo hücreleri için çapa destekli OCR kurtarma, dosya tutamacı güvenliği ve Tam Koyu tema iyileştirmeleri uygulandı.
+
 ## v3.7.3 — Varsayılan Sürekli Kaydırma, Büyütülmüş Alt Bar, Kapalı Gezinme Başlıkları & Zarif Ok Başları (2026-12-25)
 
 - Varsayılan Sürekli Kayan Sayfa Modu: Uygulama ve yeni açılan PDF belgeleri artık otomatik olarak Sürekli Kayan Sayfalar (continuous + genişliğe sığdır) modunda açılır (önceden kaydedilmiş belge oturumu tercihleri korunmaya devam eder).

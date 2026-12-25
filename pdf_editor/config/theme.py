@@ -21,6 +21,7 @@ TAB_MERGE_TITLE = "  PDF Birleştir  "
 TAB_COMPRESS_TITLE = "  PDF Küçült  "
 TAB_CONVERT_TITLE = "  Dönüştürücü  "
 TAB_WATERMARK_TITLE = "  Filigran Ekle  "
+TAB_SECURITY_TITLE = "  Şifrele / Kaldır  "
 
 COLORS = {
     "bg_main": "#FCFCFB",

@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 import pymupdf
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from pdf_editor.core.text_selection import extract_raw_page_text, project_page_text
 
@@ -650,7 +650,9 @@ def _extract_table_rows_via_pixel_ocr(pil_img: Image.Image) -> list[list[str]]:
             ci = min(range(len(x_mids)), key=lambda idx: abs(cx - x_mids[idx]))
             mat[ri][ci] = f"{mat[ri][ci]} {txt}".strip() if mat[ri][ci] else txt
 
-        # Seyrek/küçük tek karakterli hücrelerde bütünleşik OCR boş döndüyse hücreleri sıkı satır sayfasına alıp yeniden tara
+        # Seyrek/küçük tek karakterli hücrelerde (ör. 0, 1, x, y) bütünleşik OCR boş veya belirsiz döndüyse
+        # mürekkep içeren hücreleri "88" çapa önekiyle sıkı satır sayfasına alıp çevrimdışı yüksek doğrulukla kurtar.
+        _ambig_1char = {"o", "O", "ı", "I", "l"}
         non_empty_slots: list[tuple[int, int, Image.Image]] = []
         for ri, (ya, yb) in enumerate(row_ranges):
             for ci, (xa, xb) in enumerate(col_ranges):
@@ -658,39 +660,56 @@ def _extract_table_rows_via_pixel_ocr(pil_img: Image.Image) -> list[list[str]]:
                     continue
                 cell = ink_clean.crop((xa + 2, ya + 2, xb - 2, yb - 2))
                 bb = ImageOps.invert(cell).getbbox()
-                if bb is not None and not mat[ri][ci]:
-                    non_empty_slots.append((ri, ci, cell.crop(bb)))
+                if bb is None:
+                    continue
+                cur_val = mat[ri][ci].strip()
+                gl_crop = cell.crop(bb)
+                if not cur_val or (cur_val in _ambig_1char and gl_crop.width <= 38):
+                    non_empty_slots.append((ri, ci, gl_crop))
 
-        total_ink_cells = len(non_empty_slots) + sum(1 for row in mat for c in row if c)
-        filled_cells = sum(1 for row in mat for c in row if c)
-        if total_ink_cells >= 2 and filled_cells < max(2, int(total_ink_cells * 0.50)) and non_empty_slots:
-            sheet_h = max(120, 48 + len(row_ranges) * 64)
-            sheet_w = max(480, 80 + len(col_ranges) * 140)
+        if non_empty_slots:
+            sheet_h = max(120, 48 + len(row_ranges) * 68)
+            sheet_w = max(560, 100 + len(col_ranges) * 190)
             sheet = Image.new("L", (sheet_w, sheet_h), 255)
+            d_sh = ImageDraw.Draw(sheet)
+            anchor_pref = "88"
+            try:
+                win_dir = os.environ.get("WINDIR") or r"C:\Windows"
+                fnt_sh = ImageFont.truetype(os.path.join(win_dir, "Fonts", "arial.ttf"), 28)
+            except Exception:
+                fnt_sh = ImageFont.load_default()
+
             slot_boxes: list[tuple[int, int, int, int, int, int]] = []
             by_row: dict[int, list[tuple[int, Image.Image]]] = {}
             for ri, ci, gl in non_empty_slots:
                 by_row.setdefault(ri, []).append((ci, gl))
             for ri, items in by_row.items():
-                y_base = 24 + ri * 64
+                y_base = 24 + ri * 68
                 x_cur = 36
                 for ci, gl in items:
                     gh = max(1, gl.height)
-                    s_g = max(1.5, 26.0 / gh)
+                    s_g = max(1.2, 28.0 / gh)
                     gw = max(6, int(round(gl.width * s_g)))
                     nh = max(8, int(round(gh * s_g)))
                     gl2 = gl.resize((gw, nh), Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(0.55))
-                    px, py = x_cur, y_base + max(0, (32 - nh) // 2)
+                    px = x_cur + 36
+                    py = y_base + max(0, (32 - nh) // 2)
                     if px + gw + 24 < sheet_w and py + nh + 12 < sheet_h:
+                        d_sh.text((x_cur, y_base), anchor_pref, fill=0, font=fnt_sh)
                         sheet.paste(gl2, (px, py))
-                        slot_boxes.append((ri, ci, px - 10, py - 10, px + gw + 10, py + nh + 10))
-                        x_cur += max(56, gw + 42)
+                        slot_boxes.append((ri, ci, x_cur - 8, y_base - 8, px + gw + 12, y_base + 38))
+                        x_cur = px + gw + 64
             if slot_boxes:
+                sh_lines = ()
                 with tempfile.TemporaryDirectory() as td:
                     sh_p = os.path.join(td, "tbl_sheet.png")
                     sheet.save(sh_p)
-                    res_sh = ocr_image_files([sh_p], lang_tag="en-US", auto_rotate=False)
-                    sh_lines = (res_sh[0].get("lines") or ()) if res_sh else ()
+                    for cand_lang in ("tr", "en-US"):
+                        res_sh = ocr_image_files([sh_p], lang_tag=cand_lang, auto_rotate=False)
+                        sh_lines = (res_sh[0].get("lines") or ()) if res_sh else ()
+                        if sh_lines:
+                            break
+                recovered_by_slot: dict[tuple[int, int], list[str]] = {}
                 for ln in sh_lines:
                     for w_item in ln.get("words") or ():
                         txt = str(w_item.get("text") or "").strip()
@@ -703,9 +722,20 @@ def _extract_table_rows_via_pixel_ocr(pil_img: Image.Image) -> list[list[str]]:
                             key=lambda b: 0.0 if (b[2] <= wx <= b[4] and b[3] <= wy <= b[5])
                             else abs(wx - (b[2] + b[4]) * 0.5) + abs(wy - (b[3] + b[5]) * 0.5) * 2.0,
                         )
-                        if (best[2] - 18 <= wx <= best[4] + 18) and (best[3] - 18 <= wy <= best[5] + 18):
-                            ri, ci = best[0], best[1]
-                            mat[ri][ci] = f"{mat[ri][ci]} {txt}".strip() if mat[ri][ci] else txt
+                        if (best[2] - 20 <= wx <= best[4] + 20) and (best[3] - 20 <= wy <= best[5] + 20):
+                            key_rc = (best[0], best[1])
+                            toks = recovered_by_slot.setdefault(key_rc, [])
+                            if not toks:
+                                if txt == anchor_pref:
+                                    continue
+                                if txt.startswith(anchor_pref):
+                                    txt = txt[len(anchor_pref):].strip()
+                            if txt:
+                                toks.append(txt)
+                for (ri, ci), toks in recovered_by_slot.items():
+                    joined = " ".join(toks).strip()
+                    if joined:
+                        mat[ri][ci] = joined
 
         res_norm = _normalize_table_rows(mat)
         if res_norm:

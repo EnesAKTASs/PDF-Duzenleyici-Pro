@@ -604,6 +604,36 @@ class ReaderInteractionMixin:
         self._selected_stamp_ref = None
         self._close_sticky_popup()
         self._close_freetext_editor()
+
+        # Shift+Tık: Mevcut seçim çapasından tıklanan sayfaya/karaktere sayfalar arası seçimi genişlet
+        if bool(getattr(event, "state", 0) & 0x0001) and getattr(self, "_sel_anchor", None) is not None and self.doc is not None:
+            anchor_p, anchor_c = self._sel_anchor
+            if 0 <= anchor_p < self.total_pages:
+                hit = self._find_drag_target_char(cx, cy)
+                if hit is not None:
+                    spans = compute_selection_spans(anchor_p, anchor_c, hit[0], hit[1], self._page_raw_char_count)
+                    if spans:
+                        self._press_pos = None
+                        self._sel_start_info = None
+                        self._last_sel_spans = spans
+                        self._last_sel_page_and_range = spans[0]
+                        p_list_idx = next(
+                            (i for i, pe in enumerate(self._rendered_pages) if pe["page_idx"] == spans[0][0]),
+                            None,
+                        )
+                        if p_list_idx is not None:
+                            self._last_sel_range = (p_list_idx, spans[0][1], spans[0][2])
+                        self._highlight_selection_spans(spans)
+                        self.selected_text = self._extract_text_for_spans(spans)
+                        if self.selected_text:
+                            word_count = len(self.selected_text.split())
+                            page_note = f" ({len(spans)} sayfa)" if len(spans) > 1 else ""
+                            self.status_label.configure(
+                                text=f"✓ {word_count} kelime{page_note} seçildi (Kopyala: Ctrl+C • Çevir: Ctrl+T)."
+                            )
+                            self._show_selection_toolbar_for_spans(spans)
+                        return
+
         self._press_pos = (cx, cy, event.x_root, event.y_root)
         self._on_selection_start(p_idx, cx, cy)
 
@@ -2209,7 +2239,15 @@ class ReaderInteractionMixin:
             seg = extract_selected_string(chars, lo_c, hi_c)
             if seg:
                 parts.append(seg)
-        return "\n".join(parts).strip()
+        if not parts:
+            return ""
+        merged = parts[0]
+        for nxt in parts[1:]:
+            if re.search(r"[A-Za-zÇĞİÖŞÜçğıöşü]-\s*$", merged) and re.match(r"^\s*[a-zçğıöşü]", nxt):
+                merged = re.sub(r"-\s*$", "", merged) + nxt.lstrip()
+            else:
+                merged = merged.rstrip() + "\n" + nxt.lstrip("\n")
+        return merged.strip()
 
     def _find_drag_target_char(self, cx: float, cy: float) -> tuple[int, int] | None:
         p_idx = self._find_page_at(cx, cy)
@@ -2255,7 +2293,14 @@ class ReaderInteractionMixin:
             return
         ev_x, ev_y = self._last_drag_xy
         canv_h = max(120, self.canvas.winfo_height())
-        units = -2 if ev_y < 28 else (2 if ev_y > canv_h - 28 else 0)
+        if ev_y < 32:
+            dist = 32.0 - ev_y
+            units = -min(6, max(1, int(dist // 18) + 1))
+        elif ev_y > canv_h - 32:
+            dist = ev_y - (canv_h - 32.0)
+            units = min(6, max(1, int(dist // 18) + 1))
+        else:
+            units = 0
         if units == 0:
             return
         self.canvas.yview_scroll(units, "units")
@@ -2269,7 +2314,7 @@ class ReaderInteractionMixin:
             if spans and spans != self._last_sel_spans:
                 self._last_sel_spans = spans
                 self._highlight_selection_spans(spans)
-        self._sel_autoscroll_job = self.after(40, self._step_sel_autoscroll)
+        self._sel_autoscroll_job = self.after(32, self._step_sel_autoscroll)
 
     def _on_selection_start(self, p_idx: int, cx: float, cy: float):
         self._clear_selection()
@@ -2540,6 +2585,7 @@ class ReaderInteractionMixin:
             return
 
         lo, hi = find_word_bounds(p_entry["chars"], c_idx)
+        self._sel_anchor = (p_entry["page_idx"], lo)
         self._last_sel_spans = [(p_entry["page_idx"], lo, hi)]
         self._highlight_char_range(p_idx, lo, hi)
         self.selected_text = extract_selected_string(p_entry["chars"], lo, hi)

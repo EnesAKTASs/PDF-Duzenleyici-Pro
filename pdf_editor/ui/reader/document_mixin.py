@@ -325,6 +325,8 @@ class ReaderDocumentMixin:
                 cs.configure(bg=COLORS["ribbon_sep"])
             except Exception:
                 pass
+        if hasattr(self, "_sync_translate_cfg_btn_styles"):
+            self._sync_translate_cfg_btn_styles()
 
         if hasattr(self, "zoom_slider"):
             try:
@@ -465,6 +467,10 @@ class ReaderDocumentMixin:
             return
         if prune_passive:
             self._prune_render_cache_to(PASSIVE_TAB_CACHE_BYTES)
+            while len(self._proj_meta_cache) > 3:
+                self._proj_meta_cache.popitem(last=False)
+            while len(self._raw_text_cache) > 6:
+                self._raw_text_cache.popitem(last=False)
         scroll_y = 0.0
         try:
             scroll_y = float(self.canvas.yview()[0])
@@ -772,13 +778,19 @@ class ReaderDocumentMixin:
             p = str(it.get("path") or "")
             if not p or not os.path.isfile(p):
                 continue
+            probe = None
             try:
                 probe = pymupdf.open(p)
                 needs_pw = bool(probe.needs_pass)
-                probe.close()
-                if needs_pw:
-                    continue
             except Exception:
+                continue
+            finally:
+                if probe is not None:
+                    try:
+                        probe.close()
+                    except Exception:
+                        pass
+            if needs_pw:
                 continue
             self.load_pdf(p)
             try:
@@ -1048,8 +1060,15 @@ class ReaderDocumentMixin:
 
     def _reopen_doc_with_auth(self, path: str) -> pymupdf.Document:
         d = pymupdf.open(path)
-        if d.needs_pass and self._doc_password:
-            d.authenticate(self._doc_password)
+        try:
+            if d.needs_pass and self._doc_password:
+                d.authenticate(self._doc_password)
+        except Exception:
+            try:
+                d.close()
+            except Exception:
+                pass
+            raise
         return d
 
     def _doc_has_encryption(self, doc: pymupdf.Document | None) -> bool:
@@ -1384,6 +1403,13 @@ class ReaderDocumentMixin:
             except Exception:
                 pass
             self._handwriting_dialog = None
+        if getattr(self, "_compare_dialog", None) is not None:
+            try:
+                if self._compare_dialog.winfo_exists():
+                    self._compare_dialog._on_close()
+            except Exception:
+                pass
+            self._compare_dialog = None
         if getattr(self, "_tts_engine", None) is not None:
             try:
                 self._tts_engine.shutdown()
