@@ -3,6 +3,12 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.7.2 — 1.225+ Sayfalık Büyük PDF Sanallaştırması, İkon Karışması Düzeltmesi & Sayfa Önizleme İyileştirmeleri (2026-12-25)
+
+- Sanallaştırılmış (Virtualized) Görsel Sayfa Düzenleme: 1.225 sayfalık 29 MB gibi büyük PDF'lerde 13.475 alt widget (HWND) oluşturarak Windows'un 10.000 handle sınırını aşıp ikonların kaybolmasına ve uygulamanın donmasına neden olan mimari tek bir tk.Canvas üzerinde çalışan gerçek sanallaştırmaya geçirildi. Artık yalnızca ekranda görünen satırlar çizilir; görünür-öncelikli arka plan küçük resim işçisi ve LRU önbellek (220 PIL / 120 PhotoImage) sayesinde binlerce sayfa anında açılır ve akıcı kaydırılır.
+- İkon Önbelleği Çakışması (id Geri Dönüşümü) Düzeltildi: v3.7.1'de master_cache[id(img)] adres geri dönüşümü yüzünden Sürekli Kayan Sayfalar (mode_continuous) dahil 10 ikonun (rotate, translate, shape_rect, fit_page, file_menu, tab_view, clean_meta, measure_perim, measure_area) yanlış görselle değişmesi sorunu giderildi; tüm ikonlar 4x süper-örneklemeli gerçek şekillerine kavuşturuldu.
+- Uygulama İçi Küçük Resim Önizleme İyileştirmesi: Sol Gezinme → Sayfalar panelinde kaydırma çubuğu (scrollbar) sürüklendiğinde yeni sayfa gruplarının yüklenmesi ve ilk sayfa önizlemesinin yatay ortalanması iyileştirildi. (Not: Windows Masaüstü/Dosya Gezgini .pdf simgelerinde ilk sayfa önizlemesi sistemde PDF IThumbnailProvider DLL'i olmadığından yerel C++/COM eki veya PowerToys gerektirir.)
+
 ## v3.7.1 — Araçlar Penceresi Anlık Açılış/Kapanış, 4x Yüksek-DPI Net İkonlar & Koyu Tema / Kararlılık Paketi (2026-12-18)
 
 - Araçlar Penceresi Anlık Açılış ve Kapanış Optimizasyonu: Beş sekmenin açılışta topluca kurulması yerine gecikmeli (lazy) sekme yüklemeye geçildi (~3.5x hızlı ilk açılış); pencere kapatıldığında binlerce kart widget'ını yıkıp arayüzü dondurmak yerine <1 ms'de sıcak gizleme (withdraw) ve sonraki tıklamada anlık açılış sağlandı. Görsel Sayfa Düzenleme'ye parça parça (chunked) hızlı önizleme akışı, yerinde kart widget geri dönüşümü, paylaşımlı hafif ipucu (tooltip) yöneticisi ve hassas touchpad kaydırma desteği eklendi.

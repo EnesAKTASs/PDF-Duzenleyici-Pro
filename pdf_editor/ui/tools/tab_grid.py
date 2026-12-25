@@ -1,5 +1,7 @@
-"""Sekme 1: Görsel Sayfa Düzenleme (sıralama, döndürme, silme, boş sayfa temizleme)."""
+"""Sekme 1: Sanallaştırılmış (Virtualized) Görsel Sayfa Düzenleme (1.200+ sayfada sıfır donma)."""
 
+from collections import OrderedDict
+import math
 import os
 import threading
 import tkinter as tk
@@ -20,8 +22,23 @@ from pdf_editor.ui.popups import prompt_pdf_password
 from pdf_editor.ui.widgets import ModernTooltip
 
 
+# Sanallaştırılmış kart ölçüleri (tüm sayfa sayılarında yalnızca tek bir tk.Canvas HWND kullanılır)
+_CARD_W = 192
+_CARD_H = 248
+_GAP_X = 14
+_GAP_Y = 14
+_PAD_X = 14
+_PAD_Y = 14
+_HEADER_H = 30
+_FOOTER_H = 30
+_THUMB_MAX_SIZE = (156, 156)
+_MAX_THUMB_CACHE = 220
+_MAX_PHOTO_CACHE = 120
+_WORKER_IDLE_CLOSE_SEC = 2.5
+
+
 class GridArrangeTab:
-    """Görsel sayfa ızgarası ile sayfa sıralama, döndürme ve silme sekmesi."""
+    """Sanallaştırılmış tuval tabanlı sayfa sıralama, döndürme, silme ve aralık seçme sekmesi."""
 
     def __init__(self, parent, window: ctk.CTkToplevel, set_status):
         self.parent = parent
@@ -39,17 +56,37 @@ class GridArrangeTab:
         self._last_cols: int = 4
         self._rendered_cols: int = 4
 
-        self._thumb_cache: dict[int, Image.Image] = {}
-        self._photo_cache: dict[tuple[int, int], ImageTk.PhotoImage] = {}
+        # LRU sınırlı bellek önbellekleri (1.225+ sayfada bile sabit ~15-20 MB RAM)
+        self._thumb_cache: OrderedDict[int, Image.Image] = OrderedDict()
+        self._photo_cache: OrderedDict[tuple[int, int], ImageTk.PhotoImage] = OrderedDict()
+        self._drawn_card_photos: list[ImageTk.PhotoImage] = []
+        # Hafif sanal kart slot listesi (gerçek Tk widget/HWND içermez — Windows 10.000 handle sınırına takılmaz)
         self._card_widgets: list[dict] = []
-        self._card_pool: list[dict] = []
+        self._visible_range: tuple[int, int] = (0, 0)
+        self._visible_orig_set: set[int] = set()
+        self._last_scrollregion: tuple[int, int, int, int] | None = None
+        self._last_yscroll_tuple: tuple[str, str] | None = None
+        self._is_redrawing: bool = False
+        self._layout_geom: tuple[int, int, int, int] = (4, _PAD_X, 1, 1)  # (cols, origin_x, total_rows, total_h)
+
         self._resize_job: str | None = None
-        self._card_batch_job: str | None = None
+        self._redraw_job: str | None = None
         self._is_busy_op: bool = False
         self._wheel_accum: float = 0.0
-        self._empty_state_lbl: tk.Label | None = None
+        self._empty_msg: str = "Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın."
         self._shared_tip_win: tk.Toplevel | None = None
         self._shared_tip_job: str | None = None
+        self._hover_zone_key: tuple[int | None, str | None] = (None, None)
+        self._hover_img_idx: int | None = None
+
+        # Görünür-öncelikli arka plan küçük resim işçisi durumu
+        self._worker_cv = threading.Condition()
+        self._worker_thread: threading.Thread | None = None
+        self._worker_thread_gen: int = -1
+        self._worker_wanted_orig: list[int] = []
+        self._worker_sent_orig: set[int] = set()
+        self._worker_force_close_doc: bool = False
+        self._worker_first_batch_notified: bool = False
 
         self._build_ui()
 
@@ -294,19 +331,26 @@ class GridArrangeTab:
         container_frame.grid_columnconfigure(0, weight=1)
         container_frame.grid_rowconfigure(0, weight=1)
 
-        self.canvas = tk.Canvas(container_frame, bg=COLORS["bg_surface"], bd=0, highlightthickness=0, relief="flat")
+        self.canvas = tk.Canvas(
+            container_frame,
+            bg=COLORS["bg_surface"],
+            bd=0,
+            highlightthickness=0,
+            relief="flat",
+            yscrollincrement=32,
+        )
         self.canvas.grid(row=0, column=0, sticky="nsew", padx=(6, 0), pady=6)
 
-        self.v_scrollbar = ttk.Scrollbar(container_frame, orient="vertical", command=self.canvas.yview)
+        self.v_scrollbar = ttk.Scrollbar(container_frame, orient="vertical", command=self._on_scrollbar_cmd)
         self.v_scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 6), pady=6)
-        self.canvas.configure(yscrollcommand=self.v_scrollbar.set)
+        self.canvas.configure(yscrollcommand=self._on_canvas_yscroll)
 
-        self.grid_inner_frame = tk.Frame(self.canvas, bg=COLORS["bg_surface"])
-        self.canvas_window_id = self.canvas.create_window((0, 0), window=self.grid_inner_frame, anchor="nw")
-
-        self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        # Yalnızca araçlar penceresi içinde fare tekerleğini dinle (ana okuyucuya karışmaz)
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Motion>", self._on_canvas_motion)
+        self.canvas.bind("<Leave>", self._on_canvas_leave)
+
+        # Yalnızca araçlar penceresi içinde fare tekerleğini ve kısayolları dinle (ana okuyucuya karışmaz)
         self.window.bind("<MouseWheel>", self._on_mousewheel, add="+")
         self.window.bind("<Control-a>", self._on_ctrl_a_key, add="+")
         self.window.bind("<Control-A>", self._on_ctrl_a_key, add="+")
@@ -331,7 +375,9 @@ class GridArrangeTab:
         )
         self.save_grid_btn.grid(row=0, column=0, sticky="ew")
 
-        self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
+        self._show_grid_empty_state(self._empty_msg)
+
+    # ── Durum / Temizlik / Zamanlayıcı Yardımcıları ──
 
     def has_unsaved_changes(self) -> bool:
         if not self.grid_file_path or not self.pages_data:
@@ -343,34 +389,107 @@ class GridArrangeTab:
             for p1, p2 in zip(self.pages_data, self.initial_pages_state)
         )
 
-    def _cancel_card_batch(self):
-        if self._card_batch_job is not None:
+    def _cancel_redraw_job(self):
+        if self._redraw_job is not None:
             try:
-                self.window.after_cancel(self._card_batch_job)
+                self.window.after_cancel(self._redraw_job)
             except Exception:
                 pass
-            self._card_batch_job = None
+            self._redraw_job = None
+
+    def _sync_virtual_slots(self):
+        """self._card_widgets listesini sıfır HWND maliyetiyle pages_data uzunluğuna eşler."""
+        target_n = len(self.pages_data)
+        cur_n = len(self._card_widgets)
+        if cur_n > target_n:
+            del self._card_widgets[target_n:]
+        elif cur_n < target_n:
+            for i in range(cur_n, target_n):
+                self._card_widgets.append({"idx": i, "virtual": True})
+        for i in range(min(cur_n, target_n)):
+            self._card_widgets[i]["idx"] = i
+
+    def _evict_photo_for_orig(self, orig_idx: int):
+        for k in [k for k in self._photo_cache if k[0] == orig_idx]:
+            self._photo_cache.pop(k, None)
 
     def _prune_unused_caches(self):
         alive_orig = {p["orig_idx"] for p in self.pages_data}
+        removed_keys: list[int] = []
         for k in [k for k in self._thumb_cache if k not in alive_orig]:
             self._thumb_cache.pop(k, None)
+            removed_keys.append(k)
         for k in [k for k in self._photo_cache if k[0] not in alive_orig]:
             self._photo_cache.pop(k, None)
+        if removed_keys:
+            with self._worker_cv:
+                for k in removed_keys:
+                    self._worker_sent_orig.discard(k)
+
+    def _store_thumb_lru(self, orig_idx: int, img: Image.Image):
+        self._thumb_cache[orig_idx] = img
+        self._thumb_cache.move_to_end(orig_idx)
+        evicted: list[int] = []
+        tries = len(self._thumb_cache)
+        while len(self._thumb_cache) > _MAX_THUMB_CACHE and tries > 0:
+            tries -= 1
+            old_k, old_im = self._thumb_cache.popitem(last=False)
+            if old_k in self._visible_orig_set:
+                self._thumb_cache[old_k] = old_im
+                self._thumb_cache.move_to_end(old_k)
+                continue
+            self._evict_photo_for_orig(old_k)
+            evicted.append(old_k)
+        if evicted:
+            with self._worker_cv:
+                for k in evicted:
+                    self._worker_sent_orig.discard(k)
+
+    def _get_photo_cached_only(self, orig_idx: int, rotation: int) -> ImageTk.PhotoImage | None:
+        cache_key = (orig_idx, rotation)
+        cached = self._photo_cache.get(cache_key)
+        if cached is not None:
+            self._photo_cache.move_to_end(cache_key)
+            return cached
+        base_img = self._thumb_cache.get(orig_idx)
+        if base_img is None:
+            return None
+        self._thumb_cache.move_to_end(orig_idx)
+        rot_img = base_img.rotate(-rotation, expand=True) if rotation != 0 else base_img
+        if rot_img.width > _THUMB_MAX_SIZE[0] or rot_img.height > _THUMB_MAX_SIZE[1]:
+            rot_copy = rot_img.copy()
+            rot_copy.thumbnail(_THUMB_MAX_SIZE, Image.Resampling.LANCZOS)
+            rot_img = rot_copy
+        photo = ImageTk.PhotoImage(rot_img)
+        self._photo_cache[cache_key] = photo
+        self._photo_cache.move_to_end(cache_key)
+        while len(self._photo_cache) > _MAX_PHOTO_CACHE:
+            self._photo_cache.popitem(last=False)
+        return photo
 
     def reset_workspace(self):
         self._grid_load_gen += 1
         self.is_loading_grid = False
         self._is_busy_op = False
-        self._cancel_card_batch()
+        self._cancel_redraw_job()
         self._cancel_hover_timer()
         self._close_preview_popup()
+        self._hide_card_tip()
+        with self._worker_cv:
+            self._worker_wanted_orig = []
+            self._worker_sent_orig.clear()
+            self._worker_force_close_doc = True
+            self._worker_cv.notify_all()
         self.grid_file_path = None
         self._grid_password = None
         self.pages_data.clear()
         self.initial_pages_state.clear()
+        self._card_widgets.clear()
         self._thumb_cache.clear()
         self._photo_cache.clear()
+        self._drawn_card_photos.clear()
+        self._visible_orig_set.clear()
+        self._visible_range = (0, 0)
         for btn in (
             getattr(self, "btn_auto_blank", None),
             getattr(self, "save_grid_btn", None),
@@ -390,22 +509,20 @@ class GridArrangeTab:
         self._update_selection_counter()
         self._show_grid_empty_state("Henüz bir PDF seçilmedi.\nYukarıdaki 'PDF Dosyası Seç' butonunu kullanın.")
 
-    def _bind_card_tip(self, widget, text: str):
-        widget.bind("<Enter>", lambda _e, w=widget, t=text: self._schedule_card_tip(w, t), add="+")
-        widget.bind("<Leave>", lambda _e: self._hide_card_tip(), add="+")
-        widget.bind("<ButtonPress>", lambda _e: self._hide_card_tip(), add="+")
-
-    def _schedule_card_tip(self, widget, text: str):
+    def _schedule_card_tip_at(self, root_x: int, root_y: int, text: str):
         self._hide_card_tip()
         try:
-            self._shared_tip_job = self.window.after(420, lambda w=widget, t=text: self._show_card_tip(w, t))
+            self._shared_tip_job = self.window.after(
+                420,
+                lambda rx=root_x, ry=root_y, t=text: self._show_card_tip_at(rx, ry, t),
+            )
         except Exception:
             self._shared_tip_job = None
 
-    def _show_card_tip(self, widget, text: str):
+    def _show_card_tip_at(self, root_x: int, root_y: int, text: str):
         self._shared_tip_job = None
         try:
-            if not self.window.winfo_exists() or not widget.winfo_exists() or not widget.winfo_viewable():
+            if not self.window.winfo_exists() or not self.canvas.winfo_viewable():
                 return
             tw = tk.Toplevel(self.window)
             tw.wm_overrideredirect(True)
@@ -423,9 +540,7 @@ class GridArrangeTab:
                 pady=4,
             )
             lbl.pack()
-            x = widget.winfo_rootx() + 8
-            y = widget.winfo_rooty() + widget.winfo_height() + 5
-            tw.wm_geometry(f"+{max(4, x)}+{max(4, y)}")
+            tw.wm_geometry(f"+{max(4, root_x + 12)}+{max(4, root_y + 18)}")
             self._shared_tip_win = tw
         except Exception:
             self._shared_tip_win = None
@@ -445,17 +560,24 @@ class GridArrangeTab:
             self._shared_tip_win = None
 
     def pause_ui(self):
-        """Pencere gizlenirken (withdraw) geçici önizleme ve ipucu pencerelerini anında kapatır."""
+        """Pencere gizlenirken (withdraw) önizleme/ipucu pencerelerini kapatır ve dosya tutamacını serbest bırakır."""
         self._cancel_hover_timer()
         self._close_preview_popup()
         self._hide_card_tip()
+        with self._worker_cv:
+            self._worker_force_close_doc = True
+            self._worker_cv.notify_all()
 
     def cleanup(self, *, for_destroy: bool = False):
         self._grid_load_gen += 1
-        self._cancel_card_batch()
+        self._cancel_redraw_job()
         self._cancel_hover_timer()
         self._close_preview_popup()
         self._hide_card_tip()
+        with self._worker_cv:
+            self._worker_wanted_orig = []
+            self._worker_force_close_doc = True
+            self._worker_cv.notify_all()
         if self._resize_job is not None:
             try:
                 self.window.after_cancel(self._resize_job)
@@ -464,28 +586,112 @@ class GridArrangeTab:
             self._resize_job = None
         if for_destroy:
             try:
-                self.grid_inner_frame.unbind("<Configure>")
                 self.canvas.unbind("<Configure>")
+                self.canvas.unbind("<Button-1>")
+                self.canvas.unbind("<Motion>")
+                self.canvas.unbind("<Leave>")
             except Exception:
                 pass
 
-    def _on_inner_frame_configure(self, _event=None):
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+    # ── Tuval Yerleşimi & Sanallaştırılmış Çizim Motoru ──
+
+    def _compute_layout(self, width: int | None = None, height: int | None = None) -> tuple[int, int, int, int]:
+        canvas_w = max(440, int(width if width is not None else self.canvas.winfo_width()))
+        canvas_h = max(320, int(height if height is not None else self.canvas.winfo_height()))
+        cols = max(2, (canvas_w - 2 * _PAD_X + _GAP_X) // (_CARD_W + _GAP_X))
+        grid_w = cols * _CARD_W + (cols - 1) * _GAP_X
+        origin_x = max(_PAD_X, (canvas_w - grid_w) // 2)
+        total = len(self.pages_data)
+        total_rows = max(1, math.ceil(total / cols)) if total > 0 else 1
+        total_h = max(canvas_h, 2 * _PAD_Y + total_rows * _CARD_H + max(0, total_rows - 1) * _GAP_Y)
+        return cols, origin_x, total_rows, total_h
+
+    def _card_rect(self, idx: int, cols: int, origin_x: int) -> tuple[int, int, int, int]:
+        r = idx // cols
+        c = idx % cols
+        x0 = origin_x + c * (_CARD_W + _GAP_X)
+        y0 = _PAD_Y + r * (_CARD_H + _GAP_Y)
+        return x0, y0, x0 + _CARD_W, y0 + _CARD_H
+
+    def _zone_rects(self, x0: int, y0: int) -> dict[str, tuple[int, int, int, int]]:
+        return {
+            "chk": (x0 + 6, y0 + 4, x0 + 30, y0 + 28),
+            "rot": (x0 + 33, y0 + 6, x0 + 57, y0 + 26),
+            "del": (x0 + _CARD_W - 30, y0 + 6, x0 + _CARD_W - 6, y0 + 26),
+            "img": (x0 + 10, y0 + _HEADER_H + 4, x0 + _CARD_W - 10, y0 + _CARD_H - _FOOTER_H - 4),
+            "left": (x0 + 6, y0 + _CARD_H - 28, x0 + 42, y0 + _CARD_H - 6),
+            "right": (x0 + _CARD_W - 42, y0 + _CARD_H - 28, x0 + _CARD_W - 6, y0 + _CARD_H - 6),
+        }
+
+    def _hit_test(self, cx: float, cy: float) -> tuple[int | None, str | None]:
+        total = len(self.pages_data)
+        if total == 0:
+            return None, None
+        cols, origin_x, total_rows, _ = self._layout_geom
+        col_stride = _CARD_W + _GAP_X
+        row_stride = _CARD_H + _GAP_Y
+        if cx < origin_x or cy < _PAD_Y:
+            return None, None
+        c = int((cx - origin_x) // col_stride)
+        r = int((cy - _PAD_Y) // row_stride)
+        if c < 0 or c >= cols or r < 0 or r >= total_rows:
+            return None, None
+        idx = r * cols + c
+        if idx >= total:
+            return None, None
+        x0, y0, x1, y1 = self._card_rect(idx, cols, origin_x)
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
+            return None, None
+        zones = self._zone_rects(x0, y0)
+        for z_name in ("chk", "rot", "del", "left", "right", "img"):
+            zx0, zy0, zx1, zy1 = zones[z_name]
+            if zx0 <= cx <= zx1 and zy0 <= cy <= zy1:
+                return idx, z_name
+        return idx, "img"
 
     def _on_canvas_configure(self, event):
-        self.canvas.itemconfig(self.canvas_window_id, width=event.width)
-        if not self.pages_data or self.is_loading_grid:
-            return
         if self._resize_job is not None:
-            self.window.after_cancel(self._resize_job)
-        self._resize_job = self.window.after(120, lambda w=event.width: self._apply_grid_resize(w))
+            try:
+                self.window.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        self._resize_job = self.window.after(60, lambda w=event.width, h=event.height: self._apply_grid_resize(w, h))
 
-    def _apply_grid_resize(self, width: int):
+    def _apply_grid_resize(self, width: int, height: int):
         self._resize_job = None
-        cols = max(2, width // 210)
-        if cols != self._last_cols:
-            self._last_cols = cols
-            self._render_grid_cards()
+        if not self.window.winfo_exists():
+            return
+        cols, _, _, _ = self._compute_layout(width, height)
+        self._last_cols = cols
+        self._rendered_cols = cols
+        self._redraw_visible_cards(immediate=True)
+
+    def _on_scrollbar_cmd(self, *args):
+        self.canvas.yview(*args)
+        self._schedule_viewport_redraw()
+
+    def _on_canvas_yscroll(self, first: str, last: str):
+        self.v_scrollbar.set(first, last)
+        cur = (str(first), str(last))
+        if self._is_redrawing or cur == self._last_yscroll_tuple:
+            return
+        self._last_yscroll_tuple = cur
+        self._schedule_viewport_redraw()
+
+    def _schedule_viewport_redraw(self):
+        if self._is_redrawing or self._redraw_job is not None:
+            return
+        try:
+            # after_idle yerine 16 ms gecikme: update_idletasks() döngüsünün sonsuz kilitlenmesini önler
+            self._redraw_job = self.window.after(16, self._run_scheduled_redraw)
+        except Exception:
+            self._redraw_job = None
+
+    def _run_scheduled_redraw(self):
+        self._redraw_job = None
+        if not self.window.winfo_exists():
+            return
+        self._redraw_visible_cards(immediate=True)
 
     def _on_mousewheel(self, event):
         if not self.window.winfo_exists() or not self.window.winfo_viewable():
@@ -503,59 +709,310 @@ class GridArrangeTab:
                 if steps != 0:
                     self._wheel_accum -= steps * 120.0
                     self.canvas.yview_scroll(-steps, "units")
+                    self._schedule_viewport_redraw()
         except Exception:
             pass
 
-    def _park_card_to_pool(self, card_ref: dict):
-        try:
-            card_ref["card_frame"].grid_forget()
-            card_ref["img_label"].configure(image="")
-            card_ref["img_label"].image = None
-        except Exception:
+    def _on_canvas_click(self, event):
+        if not self.pages_data:
             return
-        card_ref["grid_rc"] = None
-        self._card_pool.append(card_ref)
-
-    def _clear_all_card_widgets_fast(self):
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        idx, zone = self._hit_test(cx, cy)
+        if idx is None:
+            return
         self._hide_card_tip()
-        if self._empty_state_lbl is not None:
-            try:
-                self._empty_state_lbl.destroy()
-            except Exception:
-                pass
-            self._empty_state_lbl = None
-        if not self._card_widgets:
+        self._cancel_hover_timer()
+        if zone == "chk" or zone == "img":
+            self._toggle_page_select(idx)
+        elif zone == "rot":
+            self.rotate_page(idx)
+        elif zone == "del":
+            self.delete_single_page(idx)
+        elif zone == "left":
+            self.move_page_left(idx)
+        elif zone == "right":
+            self.move_page_right(idx)
+
+    def _on_canvas_motion(self, event):
+        if not self.pages_data:
+            self.canvas.configure(cursor="")
             return
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        idx, zone = self._hit_test(cx, cy)
+        key = (idx, zone)
+        if key == self._hover_zone_key:
+            return
+        self._hover_zone_key = key
+
+        if idx is None or zone is None:
+            self.canvas.configure(cursor="")
+            self._hide_card_tip()
+            self._on_card_hover_leave()
+            return
+
+        self.canvas.configure(cursor="hand2")
+        tips = {
+            "chk": "Bu sayfayı toplu işlem için seç / kaldır",
+            "rot": "90° Sağa Döndür",
+            "del": "Bu Sayfayı Sil",
+            "left": "Sola / Başa Kaydır",
+            "right": "Sağa / Sona Kaydır",
+        }
+        tip_txt = tips.get(zone)
+        if tip_txt:
+            self._on_card_hover_leave()
+            self._schedule_card_tip_at(event.x_root, event.y_root, tip_txt)
+        elif zone == "img":
+            self._hide_card_tip()
+            if self._hover_img_idx != idx:
+                self._hover_img_idx = idx
+                self._on_card_hover_enter(idx)
+        else:
+            self._hide_card_tip()
+            self._on_card_hover_leave()
+
+    def _on_canvas_leave(self, _event=None):
+        self._hover_zone_key = (None, None)
+        self._hide_card_tip()
+        self._on_card_hover_leave()
         try:
-            self.grid_inner_frame.unbind("<Configure>")
+            self.canvas.configure(cursor="")
         except Exception:
             pass
-        try:
-            for ref in reversed(self._card_widgets):
-                self._park_card_to_pool(ref)
-            self._card_widgets.clear()
-        finally:
-            try:
-                self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
-            except Exception:
-                pass
 
     def _show_grid_empty_state(self, msg: str):
-        self._clear_all_card_widgets_fast()
-        self.grid_inner_frame.grid_columnconfigure(0, weight=1)
-        lbl = tk.Label(
-            self.grid_inner_frame,
+        self._empty_msg = msg
+        self._card_widgets.clear()
+        self._visible_orig_set.clear()
+        self._visible_range = (0, 0)
+        self._drawn_card_photos.clear()
+        self.canvas.delete("all")
+        canvas_w = max(440, self.canvas.winfo_width())
+        canvas_h = max(320, self.canvas.winfo_height())
+        sr = (0, 0, canvas_w, canvas_h)
+        if self._last_scrollregion != sr:
+            self.canvas.configure(scrollregion=sr)
+            self._last_scrollregion = sr
+        self.canvas.create_text(
+            canvas_w // 2,
+            max(140, canvas_h // 2 - 20),
             text=msg,
+            fill=COLORS["text_muted"],
             font=(FONT_FAMILY, 12),
-            bg=COLORS["bg_surface"],
-            fg=COLORS["text_muted"],
+            justify="center",
+            tags="empty",
         )
-        lbl.grid(row=0, column=0, columnspan=max(1, self._last_cols), pady=100)
-        self._empty_state_lbl = lbl
-        self._on_inner_frame_configure()
+
+    def _redraw_visible_cards(self, *, immediate: bool = True):
+        if not immediate:
+            self._schedule_viewport_redraw()
+            return
+        if self._is_redrawing or not self.window.winfo_exists():
+            return
+        self._is_redrawing = True
+        try:
+            self._redraw_visible_cards_impl()
+        finally:
+            self._is_redrawing = False
+
+    def _redraw_visible_cards_impl(self):
+        self.canvas.configure(bg=COLORS["bg_surface"])
+        total = len(self.pages_data)
+        if total == 0:
+            self._show_grid_empty_state(self._empty_msg or "Hiç sayfa kalmadı.")
+            return
+
+        canvas_w = max(440, self.canvas.winfo_width())
+        canvas_h = max(320, self.canvas.winfo_height())
+        cols, origin_x, total_rows, total_h = self._compute_layout(canvas_w, canvas_h)
+        self._last_cols = cols
+        self._rendered_cols = cols
+        self._layout_geom = (cols, origin_x, total_rows, total_h)
+
+        sr = (0, 0, canvas_w, total_h)
+        if self._last_scrollregion != sr:
+            self.canvas.configure(scrollregion=sr)
+            self._last_scrollregion = sr
+
+        y_top = max(0.0, float(self.canvas.canvasy(0)))
+        if y_top + canvas_h > total_h:
+            y_top = max(0.0, float(total_h - canvas_h))
+        y_bot = y_top + canvas_h
+        row_stride = _CARD_H + _GAP_Y
+        first_row = max(0, int((y_top - _PAD_Y) // row_stride) - 1)
+        last_row = min(total_rows - 1, int((y_bot - _PAD_Y) // row_stride) + 1)
+        vis_start = first_row * cols
+        vis_end = min(total, (last_row + 1) * cols)
+
+        self._visible_range = (vis_start, vis_end)
+        self._visible_orig_set = {self.pages_data[i]["orig_idx"] for i in range(vis_start, vis_end)}
+
+        self.canvas.delete("all")
+        self._drawn_card_photos.clear()
+
+        bg_card = COLORS["bg_card"]
+        bg_placeholder = COLORS["bg_main"]
+        border_norm = COLORS["border"]
+        border_sel = COLORS["peach_accent"]
+        txt_main = COLORS["text_main"]
+        txt_muted = COLORS["text_muted"]
+        sand_bg = COLORS["sand_bg"]
+        sand_txt = COLORS["sand_text"]
+        rose_bg = COLORS["rose_bg"]
+        rose_txt = COLORS["rose_text"]
+
+        cv = self.canvas
+        for idx in range(vis_start, vis_end):
+            p_info = self.pages_data[idx]
+            orig_idx = p_info["orig_idx"]
+            rot = int(p_info["rotation"])
+            is_sel = bool(p_info.get("selected", False))
+
+            x0, y0, x1, y1 = self._card_rect(idx, cols, origin_x)
+            zones = self._zone_rects(x0, y0)
+
+            # Kart çerçevesi
+            cv.create_rectangle(
+                x0, y0, x1, y1,
+                fill=bg_card,
+                outline=border_sel if is_sel else border_norm,
+                width=2 if is_sel else 1,
+            )
+
+            # Üst çubuk: Seçim kutucuğu, Döndür, Sayfa No, Sil
+            zx0, zy0, zx1, zy1 = zones["chk"]
+            cv.create_text(
+                (zx0 + zx1) * 0.5,
+                (zy0 + zy1) * 0.5,
+                text="☑" if is_sel else "☐",
+                fill=border_sel if is_sel else txt_muted,
+                font=(FONT_FAMILY, 13, "bold"),
+            )
+
+            rx0, ry0, rx1, ry1 = zones["rot"]
+            cv.create_rectangle(rx0, ry0, rx1, ry1, fill=sand_bg, outline="")
+            cv.create_text(
+                (rx0 + rx1) * 0.5,
+                (ry0 + ry1) * 0.5,
+                text="↻",
+                fill=sand_txt,
+                font=(FONT_FAMILY, 11, "bold"),
+            )
+
+            cv.create_text(
+                x0 + 109,
+                y0 + 16,
+                text=f"S. {idx + 1}",
+                fill=txt_main,
+                font=(FONT_FAMILY, 10, "bold"),
+            )
+
+            dx0, dy0, dx1, dy1 = zones["del"]
+            cv.create_rectangle(dx0, dy0, dx1, dy1, fill=rose_bg, outline="")
+            cv.create_text(
+                (dx0 + dx1) * 0.5,
+                (dy0 + dy1) * 0.5,
+                text="✕",
+                fill=rose_txt,
+                font=(FONT_FAMILY, 10, "bold"),
+            )
+
+            # Orta: Küçük resim veya hafif yer tutucu
+            ix0, iy0, ix1, iy1 = zones["img"]
+            icx = (ix0 + ix1) * 0.5
+            icy = (iy0 + iy1) * 0.5
+            photo = self._get_photo_cached_only(orig_idx, rot)
+            if photo is not None:
+                self._drawn_card_photos.append(photo)
+                cv.create_image(icx, icy, image=photo)
+            else:
+                cv.create_rectangle(
+                    icx - 56, icy - 76, icx + 56, icy + 76,
+                    fill=bg_placeholder,
+                    outline=border_norm,
+                    width=1,
+                )
+                cv.create_text(
+                    icx, icy - 6,
+                    text=f"S. {idx + 1}",
+                    fill=txt_muted,
+                    font=(FONT_FAMILY, 11, "bold"),
+                )
+                cv.create_text(
+                    icx, icy + 14,
+                    text="Yükleniyor...",
+                    fill=txt_muted,
+                    font=(FONT_FAMILY, 8),
+                )
+
+            # Alt çubuk: Sola kaydır, Açı, Sağa kaydır
+            lx0, ly0, lx1, ly1 = zones["left"]
+            cv.create_rectangle(lx0, ly0, lx1, ly1, fill=sand_bg, outline="")
+            cv.create_text(
+                (lx0 + lx1) * 0.5,
+                (ly0 + ly1) * 0.5,
+                text="◀",
+                fill=txt_muted if idx == 0 else sand_txt,
+                font=(FONT_FAMILY, 9),
+            )
+
+            if rot != 0:
+                cv.create_text(
+                    x0 + _CARD_W * 0.5,
+                    y0 + _CARD_H - 17,
+                    text=f"{rot}°",
+                    fill=border_sel,
+                    font=(FONT_FAMILY, 9, "bold"),
+                )
+
+            nx0, ny0, nx1, ny1 = zones["right"]
+            cv.create_rectangle(nx0, ny0, nx1, ny1, fill=sand_bg, outline="")
+            cv.create_text(
+                (nx0 + nx1) * 0.5,
+                (ny0 + ny1) * 0.5,
+                text="▶",
+                fill=txt_muted if idx >= total - 1 else sand_txt,
+                font=(FONT_FAMILY, 9),
+            )
+
+        self._update_worker_priority(vis_start, vis_end)
+
+    def _update_worker_priority(self, vis_start: int, vis_end: int):
+        if not self.grid_file_path or not self.pages_data:
+            return
+        total = len(self.pages_data)
+        cols = max(1, self._last_cols)
+        ahead_end = min(total, vis_end + cols * 3)
+        behind_start = max(0, vis_start - cols * 2)
+
+        ordered: list[int] = []
+        seen: set[int] = set()
+        for seq in (
+            range(vis_start, vis_end),
+            range(vis_end, ahead_end),
+            range(vis_start - 1, behind_start - 1, -1),
+        ):
+            for idx in seq:
+                orig = self.pages_data[idx]["orig_idx"]
+                if orig not in seen and orig not in self._thumb_cache:
+                    seen.add(orig)
+                    ordered.append(orig)
+
+        if ordered:
+            self._ensure_thumb_worker()
+            with self._worker_cv:
+                self._worker_wanted_orig = ordered
+                self._worker_cv.notify_all()
+        elif self.is_loading_grid and not self._worker_first_batch_notified:
+            self._worker_first_batch_notified = True
+            self._mark_grid_load_finished()
+
+    # ── Dosya Yükleme & Görünür-Öncelikli Arka Plan Küçük Resim İşçisi ──
 
     def load_pdf_from_path(self, path: str, password: str | None = None) -> bool:
-        """Verilen PDF dosya yolunu doğrular ve sayfa düzenleme ızgarasında asenkron olarak açar."""
+        """Verilen PDF dosya yolunu doğrular ve sanallaştırılmış ızgarada anında açar."""
         if not path or not os.path.isfile(path) or self.is_loading_grid or self._is_busy_op:
             return False
         resolved_pw = password
@@ -583,9 +1040,12 @@ class GridArrangeTab:
             self.initial_pages_state = [dict(p) for p in self.pages_data]
             self._thumb_cache.clear()
             self._photo_cache.clear()
+            self._drawn_card_photos.clear()
+            self._sync_virtual_slots()
             filename = os.path.basename(path)
             self.grid_file_label.configure(text=f"{filename}  —  (Toplam {count} sayfa)", text_color=COLORS["text_main"])
             self._update_selection_counter()
+            self.canvas.yview_moveto(0.0)
             self._start_async_grid_load()
             return True
         except EncryptedPDFError:
@@ -606,107 +1066,146 @@ class GridArrangeTab:
         self.set_status("Sayfalar hazırlanıyor...")
         self.is_loading_grid = True
         self._grid_load_gen += 1
-        gen = self._grid_load_gen
-        src_path = self.grid_file_path
-        src_pw = self._grid_password
-        page_count = len(self.pages_data)
-
-        self._cancel_card_batch()
+        self._worker_first_batch_notified = False
+        self._cancel_redraw_job()
         self._thumb_cache.clear()
         self._photo_cache.clear()
-        self._show_grid_empty_state("Sayfalar yükleniyor...")
+        self._drawn_card_photos.clear()
+        self._sync_virtual_slots()
+
+        with self._worker_cv:
+            self._worker_wanted_orig = []
+            self._worker_sent_orig.clear()
+            self._worker_force_close_doc = True
+            self._worker_cv.notify_all()
+
+        if not self.pages_data:
+            self._show_grid_empty_state("Bu PDF dosyasında sayfa bulunamadı.")
+            self._mark_grid_load_finished()
+            return
+
+        self._empty_msg = "Hiç sayfa kalmadı."
+        self._redraw_visible_cards(immediate=True)
+
+    def _ensure_thumb_worker(self):
+        gen = self._grid_load_gen
+        if (
+            self._worker_thread is not None
+            and self._worker_thread.is_alive()
+            and self._worker_thread_gen == gen
+        ):
+            return
+        src_path = self.grid_file_path
+        src_pw = self._grid_password
+        if not src_path:
+            return
+
         self.window.dispatcher.begin_work()
 
-        def loader():
+        def worker():
+            doc = None
+            first_sent = False
             try:
-                first_batch_n = 24
-                next_batch_n = 40
-                chunk: dict[int, Image.Image] = {}
-                is_first = True
-                with pymupdf.open(src_path) as doc:
-                    if doc.needs_pass and src_pw:
-                        doc.authenticate(src_pw)
-                    if page_count == 0:
-                        self.window.dispatcher.post(self._on_async_grid_chunk, gen, {}, True, True)
-                        return
-                    for i in range(page_count):
+                while True:
+                    batch_orig: list[int] = []
+                    with self._worker_cv:
                         if gen != self._grid_load_gen:
                             return
-                        chunk[i] = render_page_thumbnail_pil(doc[i], dpi=44, max_size=(156, 156))
-                        target_n = first_batch_n if is_first else next_batch_n
-                        is_last_page = (i + 1) >= page_count
-                        if len(chunk) >= target_n or is_last_page:
-                            self.window.dispatcher.post(
-                                self._on_async_grid_chunk,
-                                gen,
-                                chunk,
-                                is_first,
-                                is_last_page,
+                        if self._worker_force_close_doc and doc is not None:
+                            try:
+                                doc.close()
+                            except Exception:
+                                pass
+                            doc = None
+                            self._worker_force_close_doc = False
+
+                        for cand in self._worker_wanted_orig:
+                            if cand not in self._worker_sent_orig:
+                                batch_orig.append(cand)
+                                self._worker_sent_orig.add(cand)
+                                if len(batch_orig) >= 6:
+                                    break
+
+                        if not batch_orig:
+                            if not first_sent:
+                                first_sent = True
+                                self.window.dispatcher.post(self._on_worker_first_batch_done, gen)
+                            # İstek yoksa kısa bekle; boşta 2.5 sn kalınca dosya tutamacını bırak
+                            self._worker_cv.wait(timeout=_WORKER_IDLE_CLOSE_SEC)
+                            if gen != self._grid_load_gen:
+                                return
+                            has_more = any(c not in self._worker_sent_orig for c in self._worker_wanted_orig)
+                            if not has_more:
+                                if doc is not None:
+                                    try:
+                                        doc.close()
+                                    except Exception:
+                                        pass
+                                    doc = None
+                                if self._worker_thread is threading.current_thread():
+                                    self._worker_thread = None
+                                return
+                            continue
+
+                    if doc is None:
+                        doc = pymupdf.open(src_path)
+                        if doc.needs_pass and src_pw:
+                            doc.authenticate(src_pw)
+
+                    rendered: dict[int, Image.Image] = {}
+                    for orig_idx in batch_orig:
+                        if gen != self._grid_load_gen:
+                            return
+                        if 0 <= orig_idx < doc.page_count:
+                            rendered[orig_idx] = render_page_thumbnail_pil(
+                                doc[orig_idx],
+                                dpi=44,
+                                max_size=_THUMB_MAX_SIZE,
                             )
-                            chunk = {}
-                            is_first = False
+
+                    if rendered:
+                        self.window.dispatcher.post(self._on_worker_thumb_batch, gen, rendered, not first_sent)
+                        first_sent = True
             except Exception as e:
-                err = str(e)
-                self.window.dispatcher.post(self._on_async_grid_error, gen, err)
+                self.window.dispatcher.post(self._on_async_grid_error, gen, str(e))
             finally:
+                if doc is not None:
+                    try:
+                        doc.close()
+                    except Exception:
+                        pass
                 self.window.dispatcher.post(self.window.dispatcher.end_work)
 
-        threading.Thread(target=loader, daemon=True).start()
+        self._worker_thread_gen = gen
+        t = threading.Thread(target=worker, daemon=True)
+        self._worker_thread = t
+        t.start()
 
-    def _on_async_grid_chunk(
-        self,
-        gen: int,
-        chunk_thumbs: dict[int, Image.Image],
-        is_first: bool,
-        is_final: bool,
-    ):
+    def _on_worker_thumb_batch(self, gen: int, chunk: dict[int, Image.Image], is_first_visible: bool):
         if gen != self._grid_load_gen or not self.window.winfo_exists():
             return
-        self._thumb_cache.update(chunk_thumbs)
+        touches_visible = False
+        for orig_idx, img in chunk.items():
+            self._store_thumb_lru(orig_idx, img)
+            if orig_idx in self._visible_orig_set:
+                touches_visible = True
+        if touches_visible:
+            self._schedule_viewport_redraw()
+        if is_first_visible and not self._worker_first_batch_notified:
+            self._worker_first_batch_notified = True
+            self._mark_grid_load_finished()
 
-        if is_first:
-            if self._empty_state_lbl is not None:
-                try:
-                    self._empty_state_lbl.destroy()
-                except Exception:
-                    pass
-                self._empty_state_lbl = None
-            cols = self._last_cols
-            for c in range(max(cols, self._rendered_cols)):
-                self.grid_inner_frame.grid_columnconfigure(c, weight=1 if c < cols else 0)
-            self._rendered_cols = cols
-
-        ready_upto = min(len(self.pages_data), len(self._thumb_cache))
-        cur_built = len(self._card_widgets)
-        cols = self._last_cols
-        if ready_upto > cur_built:
-            try:
-                self.grid_inner_frame.unbind("<Configure>")
-            except Exception:
-                pass
-            try:
-                for idx in range(cur_built, ready_upto):
-                    self._build_single_card(idx, self.pages_data[idx], cols)
-            finally:
-                try:
-                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
-                except Exception:
-                    pass
-            self._on_inner_frame_configure()
-
-        if is_final:
-            # Eksik kalan kart varsa tamamla ve yükleme bayrağını kapat
-            if len(self._card_widgets) < len(self.pages_data):
-                self._render_grid_cards(on_complete=self._mark_grid_load_finished)
-            else:
-                self._mark_grid_load_finished()
-        else:
-            self.set_status(f"Sayfalar yükleniyor... ({len(self._card_widgets)} / {len(self.pages_data)})")
+    def _on_worker_first_batch_done(self, gen: int):
+        if gen != self._grid_load_gen or not self.window.winfo_exists():
+            return
+        if not self._worker_first_batch_notified:
+            self._worker_first_batch_notified = True
+            self._mark_grid_load_finished()
 
     def _mark_grid_load_finished(self):
         self.is_loading_grid = False
         self.set_status(
-            f"✓ {len(self.pages_data)} sayfa hazır. Farenin tekerleğiyle kaydırabilir veya kutucuklarla toplu seçim yapabilirsiniz."
+            f"✓ {len(self.pages_data)} sayfa hazır (sanallaştırılmış hızlı görünüm). Kaydırarak veya sayfa aralığı girerek düzenleyebilirsiniz."
         )
 
     def _on_async_grid_error(self, gen: int, err: str):
@@ -714,46 +1213,15 @@ class GridArrangeTab:
             return
         self.is_loading_grid = False
         self.set_status("Önizlemeler oluşturulamadı.")
-        messagebox.showerror("Hata", f"Önizlemeler oluşturulamadı:\n{err}")
+        messagebox.showerror("Hata", f"Önizlemeler oluşturulamadı:\n{err}", parent=self.window)
 
-    def _get_photo_image(self, orig_idx: int, rotation: int) -> ImageTk.PhotoImage:
-        cache_key = (orig_idx, rotation)
-        cached = self._photo_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        base_img = self._thumb_cache.get(orig_idx)
-        if base_img is None:
-            with open_pdf_checked(self.grid_file_path, password=self._grid_password) as doc:
-                base_img = render_page_thumbnail_pil(doc[orig_idx], dpi=50, max_size=(160, 160))
-            self._thumb_cache[orig_idx] = base_img
-        rot_img = base_img.rotate(-rotation, expand=True) if rotation != 0 else base_img
-        photo = ImageTk.PhotoImage(rot_img)
-        self._photo_cache[cache_key] = photo
-        return photo
-
-    def _sync_card_at(self, idx: int):
-        """Kart widget'larını yok etmeden yalnızca değişen veriyi yerinde günceller."""
-        if idx >= len(self._card_widgets) or idx >= len(self.pages_data):
-            return
-        p_info = self.pages_data[idx]
-        card_ref = self._card_widgets[idx]
-        is_sel = p_info.get("selected", False)
-        border_c = COLORS["peach_accent"] if is_sel else COLORS["border"]
-        bd_width = 2 if is_sel else 1
-
-        card_ref["card_frame"].configure(highlightbackground=border_c, highlightcolor=border_c, highlightthickness=bd_width)
-        card_ref["chk_btn"].configure(text="☑" if is_sel else "☐", fg=COLORS["peach_accent"] if is_sel else COLORS["text_muted"])
-        card_ref["lbl_no"].configure(text=f"S. {idx + 1}")
-        card_ref["lbl_rot"].configure(text=f"{p_info['rotation']}°" if p_info["rotation"] != 0 else "")
-
-        photo = self._get_photo_image(p_info["orig_idx"], p_info["rotation"])
-        card_ref["img_label"].configure(image=photo)
-        card_ref["img_label"].image = photo
+    # ── Seçim, Aralık, Sıralama, Döndürme, Silme ──
 
     def _toggle_page_select(self, idx: int):
-        self.pages_data[idx]["selected"] = not self.pages_data[idx]["selected"]
-        self._sync_card_at(idx)
-        self._update_selection_counter()
+        if 0 <= idx < len(self.pages_data):
+            self.pages_data[idx]["selected"] = not self.pages_data[idx]["selected"]
+            self._redraw_visible_cards(immediate=True)
+            self._update_selection_counter()
 
     def _update_selection_counter(self):
         sel_count = sum(1 for p in self.pages_data if p.get("selected", False))
@@ -764,18 +1232,18 @@ class GridArrangeTab:
     def select_all_pages(self):
         if not self.pages_data:
             return
-        for idx, p in enumerate(self.pages_data):
+        for p in self.pages_data:
             p["selected"] = True
-            self._sync_card_at(idx)
+        self._redraw_visible_cards(immediate=True)
         self._update_selection_counter()
         self.set_status(f"Tüm sayfalar seçildi ({len(self.pages_data)} sayfa).")
 
     def deselect_all_pages(self):
         if not self.pages_data:
             return
-        for idx, p in enumerate(self.pages_data):
+        for p in self.pages_data:
             p["selected"] = False
-            self._sync_card_at(idx)
+        self._redraw_visible_cards(immediate=True)
         self._update_selection_counter()
         self.set_status("Sayfa seçimi temizlendi.")
 
@@ -790,11 +1258,14 @@ class GridArrangeTab:
     def invert_selection(self):
         if not self.pages_data:
             return
-        for idx, p in enumerate(self.pages_data):
-            p["selected"] = not p.get("selected", False)
-            self._sync_card_at(idx)
+        cnt = 0
+        for p in self.pages_data:
+            nv = not p.get("selected", False)
+            p["selected"] = nv
+            if nv:
+                cnt += 1
+        self._redraw_visible_cards(immediate=True)
         self._update_selection_counter()
-        cnt = sum(1 for p in self.pages_data if p.get("selected", False))
         self.set_status(f"Seçim tersine çevrildi ({cnt} sayfa seçili).")
 
     def _on_ctrl_a_key(self, _event=None):
@@ -820,28 +1291,25 @@ class GridArrangeTab:
         return None
 
     def _scroll_to_card_index(self, idx: int):
-        if not self._card_widgets or not (0 <= idx < len(self._card_widgets)):
+        total = len(self.pages_data)
+        if total == 0 or not (0 <= idx < total):
             return
         try:
-            self.window.update_idletasks()
-            bbox = self.canvas.bbox("all")
-            if not bbox:
-                return
-            total_h = max(1, bbox[3] - bbox[1])
-            card_f = self._card_widgets[idx].get("card_frame")
-            if card_f is not None and card_f.winfo_exists():
-                y_frac = max(0.0, min(1.0, (card_f.winfo_y() - 12) / total_h))
-                self.canvas.yview_moveto(y_frac)
+            cols, origin_x, _, total_h = self._compute_layout()
+            _, y0, _, _ = self._card_rect(idx, cols, origin_x)
+            y_frac = max(0.0, min(1.0, (y0 - _PAD_Y) / max(1, total_h)))
+            self.canvas.yview_moveto(y_frac)
+            self._redraw_visible_cards(immediate=True)
         except Exception:
             pass
 
     def select_page_range_from_entry(self, spec: str | None = None, *, replace_existing: bool = True) -> list[int]:
         if not self.pages_data:
-            messagebox.showinfo("Bilgi", "Önce bir PDF dosyası yükleyin.")
+            messagebox.showinfo("Bilgi", "Önce bir PDF dosyası yükleyin.", parent=self.window)
             return []
         raw_spec = (self.entry_page_range.get() if spec is None else spec).strip()
         if not raw_spec:
-            messagebox.showinfo("Bilgi", "Lütfen '450-460' veya '1-3, 8' gibi bir sayfa aralığı girin.")
+            messagebox.showinfo("Bilgi", "Lütfen '450-460' veya '1-3, 8' gibi bir sayfa aralığı girin.", parent=self.window)
             try:
                 self.entry_page_range.focus_set()
             except Exception:
@@ -851,35 +1319,41 @@ class GridArrangeTab:
         try:
             chosen = parse_page_range_spec(raw_spec, total)
         except ValueError as exc:
-            messagebox.showwarning("Geçersiz Sayfa Aralığı", f"{exc}\n\nÖrnek kullanım: 450-460 veya 1-5, 12, 20-25")
+            messagebox.showwarning(
+                "Geçersiz Sayfa Aralığı",
+                f"{exc}\n\nÖrnek kullanım: 450-460 veya 1-5, 12, 20-25",
+                parent=self.window,
+            )
             return []
         if not chosen:
-            messagebox.showwarning("Aralık Dışı", f"Girilen aralıkta geçerli sayfa numarası bulunamadı (Mevcut aralık: 1–{total}).")
+            messagebox.showwarning(
+                "Aralık Dışı",
+                f"Girilen aralıkta geçerli sayfa numarası bulunamadı (Mevcut aralık: 1–{total}).",
+                parent=self.window,
+            )
             return []
 
         chosen_set = set(chosen)
         for idx, p in enumerate(self.pages_data):
             p["selected"] = (idx in chosen_set) if replace_existing else (p.get("selected", False) or idx in chosen_set)
-            self._sync_card_at(idx)
         self._update_selection_counter()
         self._scroll_to_card_index(chosen[0])
         self.set_status(f"✓ '{raw_spec}' aralığından {len(chosen)} sayfa seçildi.")
         return chosen
 
     def keep_only_selected_pages(self, *, silent_confirm: bool = False) -> bool:
-        if self._is_busy_op or self.is_loading_grid:
-            return False
-        if not self.pages_data:
+        if self._is_busy_op or self.is_loading_grid or not self.pages_data:
             return False
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
         if not selected_indices:
             messagebox.showinfo(
                 "Bilgi",
                 "Lütfen önce kalmasını istediğiniz sayfaları işaretleyin veya 'Sayfa Aralığı' kutusundan seçin.",
+                parent=self.window,
             )
             return False
         if len(selected_indices) >= len(self.pages_data):
-            messagebox.showinfo("Bilgi", "Zaten tüm sayfalar seçili; çıkarılacak başka sayfa yok.")
+            messagebox.showinfo("Bilgi", "Zaten tüm sayfalar seçili; çıkarılacak başka sayfa yok.", parent=self.window)
             return False
         drop_cnt = len(self.pages_data) - len(selected_indices)
         if not silent_confirm:
@@ -887,13 +1361,16 @@ class GridArrangeTab:
                 "Seçilenleri Bırak Onayı",
                 f"Seçili {len(selected_indices)} sayfa korunup geri kalan {drop_cnt} sayfa listeden kaldırılsın mı?\n\n"
                 "(İsterseniz kaynak dosyayı değiştirmeden 'Seçilenleri Ayır' ile ayrı PDF olarak da kaydedebilirsiniz.)",
+                parent=self.window,
             )
             if not ok:
                 return False
 
         self.pages_data = [self.pages_data[i] for i in selected_indices]
+        self._sync_virtual_slots()
         self._prune_unused_caches()
-        self._render_grid_cards()
+        self.canvas.yview_moveto(0.0)
+        self._redraw_visible_cards(immediate=True)
         self._update_selection_counter()
         self.set_status(f"✓ Seçilen {len(self.pages_data)} sayfa bırakıldı, {drop_cnt} sayfa listeden çıkarıldı.")
         return True
@@ -902,13 +1379,14 @@ class GridArrangeTab:
         if self._is_busy_op or self.is_loading_grid:
             return
         if not self.grid_file_path or not self.pages_data:
-            messagebox.showwarning("Uyarı", "Önce bir PDF dosyası yükleyin.")
+            messagebox.showwarning("Uyarı", "Önce bir PDF dosyası yükleyin.", parent=self.window)
             return
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
         if not selected_indices:
             messagebox.showinfo(
                 "Bilgi",
                 "Lütfen önce ayrı PDF'e aktarmak istediğiniz sayfaları seçin (veya Sayfa Aralığı kutusunu kullanın).",
+                parent=self.window,
             )
             return
 
@@ -919,11 +1397,16 @@ class GridArrangeTab:
                 defaultextension=".pdf",
                 initialfile=f"{base_name}_secili_{len(selected_indices)}sayfa.pdf",
                 filetypes=[("PDF Dosyaları", "*.pdf")],
+                parent=self.window,
             )
         if not out_path:
             return
         if is_same_path(out_path, self.grid_file_path):
-            messagebox.showerror("Hata", "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.")
+            messagebox.showerror(
+                "Hata",
+                "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.",
+                parent=self.window,
+            )
             return
 
         src_path = self.grid_file_path
@@ -956,322 +1439,94 @@ class GridArrangeTab:
         if ok:
             self.set_status(f"✓ Seçilen {page_cnt} sayfa kaydedildi: {os.path.basename(out_path)}")
             if not silent_done:
-                messagebox.showinfo("Başarılı", f"Seçilen {page_cnt} sayfa ayrı PDF olarak kaydedildi!\n\nDosya:\n{out_path}")
+                messagebox.showinfo(
+                    "Başarılı",
+                    f"Seçilen {page_cnt} sayfa ayrı PDF olarak kaydedildi!\n\nDosya:\n{out_path}",
+                    parent=self.window,
+                )
         else:
             self.set_status("Seçili sayfaları dışa aktarma başarısız.")
             if not silent_done:
-                messagebox.showerror("Hata", f"Seçilen sayfalar kaydedilirken hata oluştu:\n{err_msg}")
+                messagebox.showerror("Hata", f"Seçilen sayfalar kaydedilirken hata oluştu:\n{err_msg}", parent=self.window)
 
     def batch_rotate_selected(self):
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
         if not selected_indices:
-            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek döndürmek istediğiniz sayfaları seçin.")
+            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek döndürmek istediğiniz sayfaları seçin.", parent=self.window)
             return
         for idx in selected_indices:
-            self.rotate_page(idx)
+            self.pages_data[idx]["rotation"] = (self.pages_data[idx]["rotation"] + 90) % 360
+        self._redraw_visible_cards(immediate=True)
         self.set_status(f"✓ Seçilen {len(selected_indices)} sayfa 90° döndürüldü.")
 
     def batch_delete_selected(self, *, silent_confirm: bool = False):
         selected_indices = [i for i, p in enumerate(self.pages_data) if p.get("selected", False)]
         if not selected_indices:
-            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek silmek istediğiniz sayfaları seçin.")
+            messagebox.showinfo("Bilgi", "Lütfen önce kutucukları işaretleyerek silmek istediğiniz sayfaları seçin.", parent=self.window)
             return
         if len(selected_indices) >= len(self.pages_data):
-            messagebox.showwarning("Uyarı", "Tüm sayfaları silemezsiniz. En az bir sayfa kalmalıdır.")
+            messagebox.showwarning("Uyarı", "Tüm sayfaları silemezsiniz. En az bir sayfa kalmalıdır.", parent=self.window)
             return
-        if not silent_confirm and not messagebox.askyesno("Toplu Silme Onayı", f"Seçilen {len(selected_indices)} adet sayfa silinsin mi?"):
+        if not silent_confirm and not messagebox.askyesno(
+            "Toplu Silme Onayı",
+            f"Seçilen {len(selected_indices)} adet sayfa silinsin mi?",
+            parent=self.window,
+        ):
             return
         for idx in reversed(selected_indices):
             del self.pages_data[idx]
+        self._sync_virtual_slots()
         self._prune_unused_caches()
-        self._render_grid_cards()
+        self._redraw_visible_cards(immediate=True)
         self._update_selection_counter()
         self.set_status(f"✓ {len(selected_indices)} sayfa başarıyla silindi.")
 
-    def _build_single_card(self, current_idx: int, p_info: dict, cols: int):
-        r = current_idx // cols
-        c = current_idx % cols
-        if self._card_pool:
-            card_ref = self._card_pool.pop()
-            card_ref["idx"] = current_idx
-            card_ref["grid_rc"] = (r, c)
-            card_ref["card_frame"].grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
-            self._card_widgets.append(card_ref)
-            self._sync_card_at(current_idx)
-            return
-
-        is_sel = p_info.get("selected", False)
-        border_c = COLORS["peach_accent"] if is_sel else COLORS["border"]
-        bd_width = 2 if is_sel else 1
-        card_ref: dict = {"idx": current_idx, "grid_rc": (r, c)}
-
-        card = tk.Frame(
-            self.grid_inner_frame,
-            bg=COLORS["bg_card"],
-            bd=0,
-            relief="flat",
-            highlightbackground=border_c,
-            highlightcolor=border_c,
-            highlightthickness=bd_width,
-        )
-        card.grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
-
-        top_bar = tk.Frame(card, bg=COLORS["bg_card"], height=28)
-        top_bar.pack(fill="x", padx=6, pady=(4, 2))
-
-        btn_chk = tk.Button(
-            top_bar,
-            text="☑" if is_sel else "☐",
-            font=(FONT_FAMILY, 12, "bold"),
-            bg=COLORS["bg_card"],
-            activebackground=COLORS["bg_card"],
-            fg=COLORS["peach_accent"] if is_sel else COLORS["text_muted"],
-            bd=0,
-            padx=2,
-            pady=0,
-            cursor="hand2",
-            command=lambda ref=card_ref: self._toggle_page_select(ref["idx"]),
-        )
-        btn_chk.pack(side="left")
-        self._bind_card_tip(btn_chk, "Bu sayfayı toplu işlem için seç / kaldır")
-
-        btn_rot = tk.Button(
-            top_bar,
-            text="🔄",
-            font=(FONT_FAMILY, 9),
-            bg=COLORS["sand_bg"],
-            activebackground=COLORS["sand_hover"],
-            fg=COLORS["sand_text"],
-            bd=0,
-            padx=4,
-            pady=1,
-            cursor="hand2",
-            command=lambda ref=card_ref: self.rotate_page(ref["idx"]),
-        )
-        btn_rot.pack(side="left", padx=(3, 0))
-        self._bind_card_tip(btn_rot, "90° Sağa Döndür")
-
-        lbl_no = tk.Label(
-            top_bar,
-            text=f"S. {current_idx + 1}",
-            font=(FONT_FAMILY, 10, "bold"),
-            bg=COLORS["bg_card"],
-            fg=COLORS["text_main"],
-        )
-        lbl_no.pack(side="left", expand=True)
-
-        btn_del = tk.Button(
-            top_bar,
-            text="✕",
-            font=(FONT_FAMILY, 10, "bold"),
-            bg=COLORS["rose_bg"],
-            activebackground=COLORS["rose_hover"],
-            fg=COLORS["rose_text"],
-            bd=0,
-            padx=4,
-            pady=0,
-            cursor="hand2",
-            command=lambda ref=card_ref: self.delete_single_page(ref["idx"]),
-        )
-        btn_del.pack(side="right")
-        self._bind_card_tip(btn_del, "Bu Sayfayı Sil")
-
-        photo = self._get_photo_image(p_info["orig_idx"], p_info["rotation"])
-        img_label = tk.Label(card, image=photo, bg=COLORS["bg_card"], cursor="hand2")
-        img_label.image = photo
-        img_label.pack(expand=True, padx=6, pady=4)
-
-        img_label.bind("<Button-1>", lambda _e, ref=card_ref: self._toggle_page_select(ref["idx"]))
-        img_label.bind("<Enter>", lambda _e, ref=card_ref: self._on_card_hover_enter(ref["idx"]))
-        img_label.bind("<Leave>", lambda _e: self._on_card_hover_leave())
-
-        nav_bar = tk.Frame(card, bg=COLORS["bg_card"])
-        nav_bar.pack(fill="x", padx=6, pady=(0, 6))
-
-        btn_left = tk.Button(
-            nav_bar,
-            text="◀",
-            font=(FONT_FAMILY, 9),
-            bg=COLORS["sand_bg"],
-            activebackground=COLORS["sand_hover"],
-            fg=COLORS["sand_text"],
-            bd=0,
-            padx=8,
-            pady=1,
-            cursor="hand2",
-            command=lambda ref=card_ref: self.move_page_left(ref["idx"]),
-        )
-        btn_left.pack(side="left")
-        self._bind_card_tip(btn_left, "Sola / Başa Kaydır")
-
-        rot_str = f"{p_info['rotation']}°" if p_info["rotation"] != 0 else ""
-        lbl_rot = tk.Label(
-            nav_bar,
-            text=rot_str,
-            font=(FONT_FAMILY, 9),
-            bg=COLORS["bg_card"],
-            fg=COLORS["text_muted"],
-        )
-        lbl_rot.pack(side="left", expand=True)
-
-        btn_right = tk.Button(
-            nav_bar,
-            text="▶",
-            font=(FONT_FAMILY, 9),
-            bg=COLORS["sand_bg"],
-            activebackground=COLORS["sand_hover"],
-            fg=COLORS["sand_text"],
-            bd=0,
-            padx=8,
-            pady=1,
-            cursor="hand2",
-            command=lambda ref=card_ref: self.move_page_right(ref["idx"]),
-        )
-        btn_right.pack(side="right")
-        self._bind_card_tip(btn_right, "Sağa / Sona Kaydır")
-
-        card_ref.update({
-            "card_frame": card,
-            "chk_btn": btn_chk,
-            "img_label": img_label,
-            "lbl_no": lbl_no,
-            "lbl_rot": lbl_rot,
-        })
-        self._card_widgets.append(card_ref)
-
-    def _render_grid_cards(self, on_complete=None):
-        """Mevcut kart widget'larını yıkmadan yerinde günceller; yalnızca fark kadar kart ekler veya kırpar."""
-        self._cancel_card_batch()
-        self._hide_card_tip()
-        if not self.pages_data:
-            self._show_grid_empty_state("Hiç sayfa kalmadı.")
-            if on_complete is not None:
-                on_complete()
-            return
-
-        if self._empty_state_lbl is not None:
-            try:
-                self._empty_state_lbl.destroy()
-            except Exception:
-                pass
-            self._empty_state_lbl = None
-
-        cols = self._last_cols
-        for c in range(max(cols, self._rendered_cols)):
-            self.grid_inner_frame.grid_columnconfigure(c, weight=1 if c < cols else 0)
-        self._rendered_cols = cols
-
-        total = len(self.pages_data)
-        existing_n = len(self._card_widgets)
-
-        # 1) Fazla kartları <Configure> veya O(N²) destroy tetiklemeden kart havuzuna (pool) park et
-        if existing_n > total:
-            try:
-                self.grid_inner_frame.unbind("<Configure>")
-            except Exception:
-                pass
-            try:
-                for extra in reversed(self._card_widgets[total:]):
-                    self._park_card_to_pool(extra)
-                del self._card_widgets[total:]
-            finally:
-                try:
-                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
-                except Exception:
-                    pass
-            existing_n = total
-
-        # 2) Hayatta kalan kartları 0 widget oluşturmayla yerinde güncelle
-        for idx in range(existing_n):
-            ref = self._card_widgets[idx]
-            ref["idx"] = idx
-            rc = (idx // cols, idx % cols)
-            if ref.get("grid_rc") != rc:
-                ref["card_frame"].grid(row=rc[0], column=rc[1], padx=8, pady=8, sticky="nsew")
-                ref["grid_rc"] = rc
-            self._sync_card_at(idx)
-
-        if existing_n >= total:
-            self._on_inner_frame_configure()
-            if on_complete is not None:
-                on_complete()
-            return
-
-        # 3) Yalnızca eksik yeni kartları dilimleyerek oluştur
-        batch_size = 36
-
-        def _render_slice(start_idx: int):
-            self._card_batch_job = None
-            if not self.window.winfo_exists():
-                return
-            end_idx = min(len(self.pages_data), start_idx + batch_size)
-            try:
-                self.grid_inner_frame.unbind("<Configure>")
-            except Exception:
-                pass
-            try:
-                for current_idx in range(start_idx, end_idx):
-                    if current_idx < len(self.pages_data):
-                        self._build_single_card(current_idx, self.pages_data[current_idx], cols)
-            finally:
-                try:
-                    self.grid_inner_frame.bind("<Configure>", self._on_inner_frame_configure)
-                except Exception:
-                    pass
-            self._on_inner_frame_configure()
-            if end_idx < len(self.pages_data):
-                self._card_batch_job = self.window.after(6, lambda nxt=end_idx: _render_slice(nxt))
-            elif on_complete is not None:
-                on_complete()
-
-        _render_slice(existing_n)
-
     def rotate_page(self, idx: int):
-        self._cancel_hover_timer()
-        self.pages_data[idx]["rotation"] = (self.pages_data[idx]["rotation"] + 90) % 360
-        self._sync_card_at(idx)
+        if 0 <= idx < len(self.pages_data):
+            self._cancel_hover_timer()
+            self.pages_data[idx]["rotation"] = (self.pages_data[idx]["rotation"] + 90) % 360
+            self._redraw_visible_cards(immediate=True)
 
     def delete_single_page(self, idx: int):
         self._cancel_hover_timer()
         self._close_preview_popup()
         if len(self.pages_data) <= 1:
-            messagebox.showwarning("Uyarı", "Son sayfayı silemezsiniz. En az bir sayfa kalmalıdır.")
+            messagebox.showwarning("Uyarı", "Son sayfayı silemezsiniz. En az bir sayfa kalmalıdır.", parent=self.window)
             return
-        del self.pages_data[idx]
-        self._prune_unused_caches()
-        self._render_grid_cards()
-        self._update_selection_counter()
+        if 0 <= idx < len(self.pages_data):
+            del self.pages_data[idx]
+            self._sync_virtual_slots()
+            self._prune_unused_caches()
+            self._redraw_visible_cards(immediate=True)
+            self._update_selection_counter()
 
     def move_page_left(self, idx: int):
-        if idx <= 0:
+        if idx <= 0 or idx >= len(self.pages_data):
             return
         self.pages_data[idx - 1], self.pages_data[idx] = self.pages_data[idx], self.pages_data[idx - 1]
-        self._sync_card_at(idx - 1)
-        self._sync_card_at(idx)
+        self._redraw_visible_cards(immediate=True)
 
     def move_page_right(self, idx: int):
-        if idx >= len(self.pages_data) - 1:
+        if idx < 0 or idx >= len(self.pages_data) - 1:
             return
         self.pages_data[idx + 1], self.pages_data[idx] = self.pages_data[idx], self.pages_data[idx + 1]
-        self._sync_card_at(idx)
-        self._sync_card_at(idx + 1)
+        self._redraw_visible_cards(immediate=True)
 
     def reverse_pages_order(self):
         if not self.pages_data:
             return
         self.pages_data.reverse()
-        if len(self._card_widgets) == len(self.pages_data):
-            for idx in range(len(self.pages_data)):
-                self._sync_card_at(idx)
-        else:
-            self._render_grid_cards()
+        self._redraw_visible_cards(immediate=True)
         self.set_status("Sayfa sırası baştan sona tersine çevrildi.")
+
+    # ── Büyük Önizleme Popup (2 sn hover) ──
 
     def _on_card_hover_enter(self, idx: int):
         self._cancel_hover_timer()
-        self.hover_timer = self.window.after(2000, lambda: self._show_big_preview(idx))
+        self.hover_timer = self.window.after(2000, lambda i=idx: self._show_big_preview(i))
 
     def _on_card_hover_leave(self):
+        self._hover_img_idx = None
         self._cancel_hover_timer()
         self._close_preview_popup()
 
@@ -1284,6 +1539,7 @@ class GridArrangeTab:
             self.hover_timer = None
 
     def _show_big_preview(self, idx: int):
+        self.hover_timer = None
         if idx >= len(self.pages_data) or not self.window.winfo_exists():
             return
         if not self.grid_file_path or not self.pages_data:
@@ -1327,11 +1583,13 @@ class GridArrangeTab:
                 pass
             self.preview_popup = None
 
+    # ── Boş Sayfa Temizleme & Kaydetme ──
+
     def detect_and_delete_blank_pages(self):
         if self._is_busy_op or self.is_loading_grid:
             return
         if not self.grid_file_path or not self.pages_data:
-            messagebox.showwarning("Uyarı", "Lütfen önce bir PDF dosyası seçin.")
+            messagebox.showwarning("Uyarı", "Lütfen önce bir PDF dosyası seçin.", parent=self.window)
             return
         self._is_busy_op = True
         self.btn_auto_blank.configure(state="disabled")
@@ -1360,32 +1618,34 @@ class GridArrangeTab:
         self.btn_auto_blank.configure(state="normal")
         if err:
             self.set_status("Boş sayfa taraması başarısız oldu.")
-            messagebox.showerror("Hata", f"Boş sayfalar taranırken hata oluştu:\n{err}")
+            messagebox.showerror("Hata", f"Boş sayfalar taranırken hata oluştu:\n{err}", parent=self.window)
             return
 
         if not blank_current_indices:
             self.set_status("Hiç boş sayfa bulunamadı.")
-            messagebox.showinfo("Sonuç", "Belgede tamamen boş veya beyaza yakın bir sayfa bulunamadı.")
+            messagebox.showinfo("Sonuç", "Belgede tamamen boş veya beyaza yakın bir sayfa bulunamadı.", parent=self.window)
             return
 
         if len(blank_current_indices) >= len(self.pages_data):
             self.set_status("Tüm sayfalar boş göründüğü için işlem durduruldu.")
-            messagebox.showwarning("Uyarı", "Belgedeki tüm sayfalar boş görünüyor. En az bir sayfa kalmalıdır.")
+            messagebox.showwarning("Uyarı", "Belgedeki tüm sayfalar boş görünüyor. En az bir sayfa kalmalıdır.", parent=self.window)
             return
 
         pages_str = ", ".join(str(i + 1) for i in blank_current_indices)
         confirm = messagebox.askyesno(
             "Boş Sayfalar Bulundu",
             f"Toplam {len(blank_current_indices)} adet boş sayfa tespit edildi:\nSayfa No: {pages_str}\n\nBu sayfalar silinsin mi?",
+            parent=self.window,
         )
         if confirm:
             for i in reversed(blank_current_indices):
                 if 0 <= i < len(self.pages_data):
                     del self.pages_data[i]
+            self._sync_virtual_slots()
             self._prune_unused_caches()
-            self._render_grid_cards()
+            self._redraw_visible_cards(immediate=True)
             self._update_selection_counter()
-            messagebox.showinfo("Tamamlandı", f"{len(blank_current_indices)} adet boş sayfa temizlendi.")
+            messagebox.showinfo("Tamamlandı", f"{len(blank_current_indices)} adet boş sayfa temizlendi.", parent=self.window)
         else:
             self.set_status("Boş sayfa silme işlemi iptal edildi.")
 
@@ -1393,7 +1653,7 @@ class GridArrangeTab:
         if self._is_busy_op or self.is_loading_grid:
             return
         if not self.grid_file_path or not self.pages_data:
-            messagebox.showwarning("Uyarı", "Kaydedilecek sayfa bulunamadı.")
+            messagebox.showwarning("Uyarı", "Kaydedilecek sayfa bulunamadı.", parent=self.window)
             return
         base_name = os.path.splitext(os.path.basename(self.grid_file_path))[0]
         out_path = filedialog.asksaveasfilename(
@@ -1401,11 +1661,16 @@ class GridArrangeTab:
             defaultextension=".pdf",
             initialfile=f"{base_name}_duzenlenmis.pdf",
             filetypes=[("PDF Dosyaları", "*.pdf")],
+            parent=self.window,
         )
         if not out_path:
             return
         if is_same_path(out_path, self.grid_file_path):
-            messagebox.showerror("Hata", "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.")
+            messagebox.showerror(
+                "Hata",
+                "Kaynak dosyanın üzerine doğrudan kaydedemezsiniz.\nLütfen farklı bir dosya adı seçin.",
+                parent=self.window,
+            )
             return
 
         src_path = self.grid_file_path
@@ -1438,7 +1703,7 @@ class GridArrangeTab:
         if ok:
             self.initial_pages_state = [dict(p) for p in saved_snapshot]
             self.set_status(f"✓ Başarıyla kaydedildi: {os.path.basename(out_path)}")
-            messagebox.showinfo("Başarılı", f"Düzenlenmiş PDF başarıyla kaydedildi!\n\nDosya:\n{out_path}")
+            messagebox.showinfo("Başarılı", f"Düzenlenmiş PDF başarıyla kaydedildi!\n\nDosya:\n{out_path}", parent=self.window)
         else:
             self.set_status("Kaydetme sırasında hata oluştu.")
-            messagebox.showerror("Hata", f"PDF kaydedilirken hata oluştu:\n{err_msg}")
+            messagebox.showerror("Hata", f"PDF kaydedilirken hata oluştu:\n{err_msg}", parent=self.window)

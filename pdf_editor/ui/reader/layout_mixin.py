@@ -171,17 +171,37 @@ class ReaderLayoutMixin:
         self.toc_tree.bind("<Return>", self._on_toc_click)
 
         self.thumbs_canvas = tk.Canvas(self.tab_thumbs, bg=COLORS["bg_surface"], bd=0, highlightthickness=0)
-        thumbs_scroll = ttk.Scrollbar(self.tab_thumbs, orient="vertical", command=self.thumbs_canvas.yview)
-        self.thumbs_canvas.configure(yscrollcommand=thumbs_scroll.set)
+        self._thumbs_scroll = ttk.Scrollbar(self.tab_thumbs, orient="vertical", command=self._on_thumbs_scrollbar_cmd)
+        self.thumbs_canvas.configure(yscrollcommand=self._on_thumbs_yscroll)
 
         self.thumbs_inner = tk.Frame(self.thumbs_canvas, bg=COLORS["bg_surface"])
-        self.thumbs_canvas.create_window((0, 0), window=self.thumbs_inner, anchor="nw")
+        self._thumbs_window_id = self.thumbs_canvas.create_window((0, 0), window=self.thumbs_inner, anchor="nw")
         self.thumbs_inner.bind("<Configure>", lambda _e: self.thumbs_canvas.configure(scrollregion=self.thumbs_canvas.bbox("all")))
+        self.thumbs_canvas.bind(
+            "<Configure>",
+            lambda e: self.thumbs_canvas.itemconfig(self._thumbs_window_id, width=max(120, e.width)),
+        )
         self.thumbs_canvas.bind("<MouseWheel>", self._on_thumbs_wheel)
         self.thumbs_inner.bind("<MouseWheel>", self._on_thumbs_wheel)
 
-        thumbs_scroll.pack(side="right", fill="y")
+        self._thumbs_scroll.pack(side="right", fill="y")
         self.thumbs_canvas.pack(side="left", fill="both", expand=True)
+
+    def _on_thumbs_yscroll(self, first: str, last: str):
+        self._thumbs_scroll.set(first, last)
+        try:
+            if float(last) > 0.80:
+                self._load_next_thumbnail_batch()
+        except Exception:
+            pass
+
+    def _on_thumbs_scrollbar_cmd(self, *args):
+        self.thumbs_canvas.yview(*args)
+        try:
+            if self.thumbs_canvas.yview()[1] > 0.80:
+                self._load_next_thumbnail_batch()
+        except Exception:
+            pass
 
     def _on_thumbs_wheel(self, event):
         self.thumbs_canvas.yview_scroll(int(-1 * (event.delta / 120)) or (-1 if event.delta > 0 else 1), "units")

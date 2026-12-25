@@ -1,12 +1,22 @@
 {
-  "version": "3.7.1",
+  "version": "3.7.2",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-18 19:07 UTC",
-  "notes": "v3.7.1: Araçlar penceresine gecikmeli (lazy) sekme yükleme, <15 ms anlık kapanış/yeniden açılış ve kart widget havuzu eklendi; üst çubuk ve şerit ikonları 4x süper-örneklemeli yüksek-DPI çözünürlüğe yükseltildi; Koyu Tema okunabilirlik sorunları, IPC zamanlayıcı sızıntısı, çoklu sekme güvenliği ve atomik PDF kayıtları düzeltildi.",
+  "published_at": "2026-12-25 19:39 UTC",
+  "notes": "v3.7.2: 1.225+ sayfalik buyuk PDF'lerde 13.475 HWND nedeniyle donma ve ikon kaybolmasini bitiren tek-Canvas gercek sanallastirma (LRU + gorunur-oncelikli isci), id(img) onbellek cakismasiyla degisen Surekli Kayan Sayfalar (mode_continuous) dahil 10 ikonun 4x net gercek sekillerine dondurulmesi ve sol Sayfalar onizleme panelinde scrollbar / ortalama iyilestirmesi.",
   "patch_url": "guncelleme_paketi.zip",
-  "patch_sha256": "6443cae140f6f777bf80373ff9f76fae096554957cee99f4080df9e53a0415a5",
-  "patch_size": 471061,
+  "patch_sha256": "105b1c0b21c503985951227d9d43eb6e2a9d29e74f35fd27d3f124bade110990",
+  "patch_size": 474787,
   "release_history": [
+    {
+      "version": "3.7.2",
+      "date": "2026-12-25",
+      "title": "1.225+ Sayfalık Büyük PDF Sanallaştırması, İkon Karışması Düzeltmesi & Sayfa Önizleme İyileştirmeleri",
+      "highlights": [
+        "Sanallaştırılmış (Virtualized) Görsel Sayfa Düzenleme: 1.225 sayfalık 29 MB gibi büyük PDF'lerde 13.475 alt widget (HWND) oluşturarak Windows'un 10.000 handle sınırını aşıp ikonların kaybolmasına ve uygulamanın donmasına neden olan mimari tek bir tk.Canvas üzerinde çalışan gerçek sanallaştırmaya geçirildi. Artık yalnızca ekranda görünen satırlar çizilir; görünür-öncelikli arka plan küçük resim işçisi ve LRU önbellek (220 PIL / 120 PhotoImage) sayesinde binlerce sayfa anında açılır ve akıcı kaydırılır.",
+        "İkon Önbelleği Çakışması (id Geri Dönüşümü) Düzeltildi: v3.7.1'de master_cache[id(img)] adres geri dönüşümü yüzünden Sürekli Kayan Sayfalar (mode_continuous) dahil 10 ikonun (rotate, translate, shape_rect, fit_page, file_menu, tab_view, clean_meta, measure_perim, measure_area) yanlış görselle değişmesi sorunu giderildi; tüm ikonlar 4x süper-örneklemeli gerçek şekillerine kavuşturuldu.",
+        "Uygulama İçi Küçük Resim Önizleme İyileştirmesi: Sol Gezinme → Sayfalar panelinde kaydırma çubuğu (scrollbar) sürüklendiğinde yeni sayfa gruplarının yüklenmesi ve ilk sayfa önizlemesinin yatay ortalanması iyileştirildi. (Not: Windows Masaüstü/Dosya Gezgini .pdf simgelerinde ilk sayfa önizlemesi sistemde PDF IThumbnailProvider DLL'i olmadığından yerel C++/COM eki veya PowerToys gerektirir.)"
+      ]
+    },
     {
       "version": "3.7.1",
       "date": "2026-12-18",

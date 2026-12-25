@@ -74,23 +74,27 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
 
     size = 64
     ss_canvas_px = size * _ICON_SUPERSAMPLE
-    master_cache: dict[int, Image.Image] = {}
 
     def _new_icon_canvas() -> tuple[Image.Image, _SupersampledDraw]:
         canvas_im = Image.new("RGBA", (ss_canvas_px, ss_canvas_px), (0, 0, 0, 0))
         return canvas_im, _SupersampledDraw(canvas_im, _ICON_SUPERSAMPLE)
 
+    def _make_master(img: Image.Image) -> Image.Image:
+        if img.size == (_ICON_MASTER_PX, _ICON_MASTER_PX):
+            return img
+        return img.resize((_ICON_MASTER_PX, _ICON_MASTER_PX), Image.Resampling.LANCZOS)
+
     def to_ctk(img: Image.Image, target_size: int = 20) -> ctk.CTkImage:
-        master_pil = master_cache.get(id(img))
-        if master_pil is None:
-            master_pil = img.resize((_ICON_MASTER_PX, _ICON_MASTER_PX), Image.Resampling.LANCZOS)
-            master_cache[id(img)] = master_pil
+        master_pil = _make_master(img)
         return ctk.CTkImage(light_image=master_pil, dark_image=master_pil, size=(target_size, target_size))
 
     def set_icon(key: str, img: Image.Image, std_size: int = 18, with_large: bool = False):
-        icons[key] = to_ctk(img, std_size)
+        # id(img) önbelleklemesi CPython adres geri dönüşümü nedeniyle ikonları birbirine karıştırıyordu;
+        # master PIL görselini doğrudan her ikon için bir kez oluşturup küçük ve büyük boyutta paylaş.
+        master_pil = _make_master(img)
+        icons[key] = to_ctk(master_pil, std_size)
         if with_large:
-            icons[f"lg_{key}"] = to_ctk(img, 30)
+            icons[f"lg_{key}"] = to_ctk(master_pil, 30)
 
     icons: dict[str, ctk.CTkImage] = {}
 

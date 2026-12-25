@@ -1,5 +1,15 @@
 [
   {
+    "version": "3.7.2",
+    "date": "2026-12-25",
+    "title": "1.225+ Sayfalık Büyük PDF Sanallaştırması, İkon Karışması Düzeltmesi & Sayfa Önizleme İyileştirmeleri",
+    "highlights": [
+      "Sanallaştırılmış (Virtualized) Görsel Sayfa Düzenleme: 1.225 sayfalık 29 MB gibi büyük PDF'lerde 13.475 alt widget (HWND) oluşturarak Windows'un 10.000 handle sınırını aşıp ikonların kaybolmasına ve uygulamanın donmasına neden olan mimari tek bir tk.Canvas üzerinde çalışan gerçek sanallaştırmaya geçirildi. Artık yalnızca ekranda görünen satırlar çizilir; görünür-öncelikli arka plan küçük resim işçisi ve LRU önbellek (220 PIL / 120 PhotoImage) sayesinde binlerce sayfa anında açılır ve akıcı kaydırılır.",
+      "İkon Önbelleği Çakışması (id Geri Dönüşümü) Düzeltildi: v3.7.1'de master_cache[id(img)] adres geri dönüşümü yüzünden Sürekli Kayan Sayfalar (mode_continuous) dahil 10 ikonun (rotate, translate, shape_rect, fit_page, file_menu, tab_view, clean_meta, measure_perim, measure_area) yanlış görselle değişmesi sorunu giderildi; tüm ikonlar 4x süper-örneklemeli gerçek şekillerine kavuşturuldu.",
+      "Uygulama İçi Küçük Resim Önizleme İyileştirmesi: Sol Gezinme → Sayfalar panelinde kaydırma çubuğu (scrollbar) sürüklendiğinde yeni sayfa gruplarının yüklenmesi ve ilk sayfa önizlemesinin yatay ortalanması iyileştirildi. (Not: Windows Masaüstü/Dosya Gezgini .pdf simgelerinde ilk sayfa önizlemesi sistemde PDF IThumbnailProvider DLL'i olmadığından yerel C++/COM eki veya PowerToys gerektirir.)"
+    ]
+  },
+  {
     "version": "3.7.1",
     "date": "2026-12-18",
     "title": "Araçlar Penceresi Anlık Açılış/Kapanış, 4x Yüksek-DPI Net İkonlar & Koyu Tema / Kararlılık Paketi",
