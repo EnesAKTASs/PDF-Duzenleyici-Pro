@@ -719,6 +719,104 @@ def create_ink_annot(
     return new_xref
 
 
+def _apply_compact_arrow_appearance(
+    doc: pymupdf.Document,
+    annot_xref: int,
+    shape_kind: str,
+    rgb: tuple[float, float, float],
+    w_pt: float,
+    dashed: bool,
+):
+    """PyMuPDF'nin aşırı büyük varsayılan ok başlarını zarif, orantılı vektör /AP/N akışıyla değiştirir."""
+    if shape_kind not in ("arrow_open", "arrow_closed", "arrow_double"):
+        return
+    try:
+        l_key = doc.xref_get_key(annot_xref, "L")
+        ap_key = doc.xref_get_key(annot_xref, "AP/N")
+        if l_key[0] != "array" or ap_key[0] != "xref":
+            return
+        nums = [float(x) for x in l_key[1].strip("[] ").split()]
+        if len(nums) != 4:
+            return
+        x1, y1, x2, y2 = nums
+        dx = x2 - x1
+        dy = y2 - y1
+        seg_len = math.hypot(dx, dy)
+        if seg_len < 1e-3:
+            return
+        ux, uy = dx / seg_len, dy / seg_len
+        nx, ny = -uy, ux
+
+        # Kompakt ve çizgi kalınlığıyla dengeli ok başı boyutları (MuPDF varsayılanının ~1/3'ü)
+        head_len = min(seg_len * 0.42, max(5.5, w_pt * 2.2 + 3.0))
+        half_w = head_len * 0.42
+
+        sx1, sy1, sx2, sy2 = x1, y1, x2, y2
+        if shape_kind == "arrow_closed":
+            pull = head_len * 0.82
+            sx2, sy2 = x2 - pull * ux, y2 - pull * uy
+        else:
+            # Açık okta yuvarlak çizgi ucunun V ucundan taşmaması için gövdeyi hafif geri çek
+            pull = min(seg_len * 0.15, w_pt * 0.25)
+            sx2, sy2 = x2 - pull * ux, y2 - pull * uy
+            if shape_kind == "arrow_double":
+                sx1, sy1 = x1 + pull * ux, y1 + pull * uy
+
+        r, g, b = rgb
+        cmds = [
+            f"{w_pt:.2f} w",
+            "1 J",
+            "1 j",
+            f"{r:.3f} {g:.3f} {b:.3f} RG",
+            f"{r:.3f} {g:.3f} {b:.3f} rg",
+        ]
+        if dashed:
+            d1 = max(4, int(round(w_pt * 2.6)))
+            d2 = max(3, int(round(w_pt * 1.8)))
+            cmds.append(f"[{d1} {d2}] 0 d")
+        cmds.append(f"{sx1:.2f} {sy1:.2f} m\n{sx2:.2f} {sy2:.2f} l\nS")
+        if dashed:
+            cmds.append("[] 0 d")
+
+        all_xs = [x1, x2]
+        all_ys = [y1, y2]
+
+        def _wing_pts(tx: float, ty: float, dir_x: float, dir_y: float):
+            bx, by = tx - head_len * dir_x, ty - head_len * dir_y
+            pwx, pwy = -dir_y * half_w, dir_x * half_w
+            return (bx + pwx, by + pwy), (bx - pwx, by - pwy)
+
+        if shape_kind in ("arrow_open", "arrow_double"):
+            p1, p2 = _wing_pts(x2, y2, ux, uy)
+            all_xs.extend([p1[0], p2[0]])
+            all_ys.extend([p1[1], p2[1]])
+            cmds.append(f"{p1[0]:.2f} {p1[1]:.2f} m\n{x2:.2f} {y2:.2f} l\n{p2[0]:.2f} {p2[1]:.2f} l\nS")
+        if shape_kind == "arrow_double":
+            p1, p2 = _wing_pts(x1, y1, -ux, -uy)
+            all_xs.extend([p1[0], p2[0]])
+            all_ys.extend([p1[1], p2[1]])
+            cmds.append(f"{p1[0]:.2f} {p1[1]:.2f} m\n{x1:.2f} {y1:.2f} l\n{p2[0]:.2f} {p2[1]:.2f} l\nS")
+        elif shape_kind == "arrow_closed":
+            p1, p2 = _wing_pts(x2, y2, ux, uy)
+            all_xs.extend([p1[0], p2[0]])
+            all_ys.extend([p1[1], p2[1]])
+            # İnce kenar çizgisi + dolgu: kalın gövdede bile üçgen uç sivri ve orantılı kalır
+            edge_w = min(w_pt * 0.35, 1.0)
+            cmds.append(
+                f"{edge_w:.2f} w\n"
+                f"{x2:.2f} {y2:.2f} m\n{p1[0]:.2f} {p1[1]:.2f} l\n{p2[0]:.2f} {p2[1]:.2f} l\nh\nB"
+            )
+
+        ap_xref = int(ap_key[1].split()[0])
+        pad = max(2.0, w_pt * 0.9 + 1.0)
+        bbox = f"[ {min(all_xs) - pad:.2f} {min(all_ys) - pad:.2f} {max(all_xs) + pad:.2f} {max(all_ys) + pad:.2f} ]"
+        doc.xref_set_key(ap_xref, "BBox", bbox)
+        doc.xref_set_key(annot_xref, "Rect", bbox)
+        doc.update_stream(ap_xref, ("\n".join(cmds) + "\n").encode("ascii"))
+    except Exception:
+        pass
+
+
 def create_shape_annot(
     doc: pymupdf.Document,
     page_entry: dict,
@@ -808,6 +906,8 @@ def create_shape_annot(
 
         annot.update()
         new_xref = annot.xref
+        if shape_kind in ("arrow_open", "arrow_closed", "arrow_double"):
+            _apply_compact_arrow_appearance(doc, new_xref, shape_kind, rgb, w_pt, dashed)
         try:
             annot.set_info(
                 subject="PDFPRO_SHAPE:" + json.dumps(

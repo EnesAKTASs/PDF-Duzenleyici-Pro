@@ -826,10 +826,16 @@ class ReaderInteractionMixin:
                 kw["dash"] = dash_opt
             if kind in ("arrow_open", "arrow_closed"):
                 kw["arrow"] = tk.LAST
-                kw["arrowshape"] = (12, 15, 5)
+                a_len = max(6.0, px_w * 2.1 + 3.0)
+                a_wing = max(7.0, px_w * 2.3 + 3.2)
+                a_hw = max(2.6, px_w * 0.9 + 1.3)
+                kw["arrowshape"] = (a_len, a_wing, a_hw)
             elif kind == "arrow_double":
                 kw["arrow"] = tk.BOTH
-                kw["arrowshape"] = (11, 14, 5)
+                a_len = max(5.5, px_w * 1.9 + 2.8)
+                a_wing = max(6.5, px_w * 2.1 + 3.0)
+                a_hw = max(2.5, px_w * 0.85 + 1.2)
+                kw["arrowshape"] = (a_len, a_wing, a_hw)
             self.canvas.create_line(sx, sy, px, py, **kw)
 
     def _finish_shape_draw(self):

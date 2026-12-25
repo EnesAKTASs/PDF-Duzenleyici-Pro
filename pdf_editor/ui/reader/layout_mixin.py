@@ -99,7 +99,7 @@ class ReaderLayoutMixin:
 
         self.btn_toc_expand = ctk.CTkButton(
             toc_ctrl,
-            text="▾",
+            text="▸",
             command=self._toggle_toc_expand_all,
             width=26,
             height=26,
@@ -742,13 +742,21 @@ class ReaderLayoutMixin:
             fg_color=COLORS["bg_card"],
             border_width=1,
             border_color=COLORS["border"],
-            height=36,
+            height=44,
         )
         self.bottom_bar.pack(fill="x", side="bottom")
 
+        # Alt sağ kontrol çubuğu için mevcut 128x128 master görsellerden keskin 22x22 ikonlar üret
+        self._bottom_icons: dict[str, ctk.CTkImage] = {}
+        for _bk in ("rotate", "mode_single", "mode_double", "mode_continuous"):
+            _src_ci = self.icons.get(_bk)
+            if _src_ci is not None:
+                _mpil = _src_ci.cget("light_image")
+                self._bottom_icons[_bk] = ctk.CTkImage(light_image=_mpil, dark_image=_mpil, size=(22, 22))
+
         # Sağ kontrolleri önce paketleyerek uzun dosya adı / durum metninde sağ barın kaymasını önle
         right_ctrl = ctk.CTkFrame(self.bottom_bar, fg_color="transparent")
-        right_ctrl.pack(side="right", padx=10, pady=4)
+        right_ctrl.pack(side="right", padx=12, pady=5)
 
         left_info = ctk.CTkFrame(self.bottom_bar, fg_color="transparent")
         left_info.pack(side="left", fill="x", expand=True)
@@ -756,7 +764,7 @@ class ReaderLayoutMixin:
         self.lbl_doc_title = ctk.CTkLabel(
             left_info,
             text="Belge seçilmedi",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             text_color=COLORS["text_muted"],
         )
         self.lbl_doc_title.pack(side="left", padx=(12, 6))
@@ -764,7 +772,7 @@ class ReaderLayoutMixin:
         self.lbl_unsaved = ctk.CTkLabel(
             left_info,
             text="",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             text_color="#D97706",
         )
         self.lbl_unsaved.pack(side="left", padx=(0, 6))
@@ -772,7 +780,7 @@ class ReaderLayoutMixin:
         self.status_label = ctk.CTkLabel(
             left_info,
             text="Hazır",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
             text_color=COLORS["text_muted"],
         )
         self.status_label.pack(side="left", padx=4)
@@ -790,25 +798,25 @@ class ReaderLayoutMixin:
             right_ctrl,
             text="◀",
             command=self.prev_page,
-            width=24,
-            height=26,
-            corner_radius=6,
-            font=ctk.CTkFont(size=10),
+            width=30,
+            height=30,
+            corner_radius=7,
+            font=ctk.CTkFont(size=12),
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,
             border_color=COLORS["sand_border"],
             text_color=COLORS["sand_text"],
         )
-        btn_prev.pack(side="left", padx=(0, 2))
+        btn_prev.pack(side="left", padx=(0, 3))
         ModernTooltip(btn_prev, "Önceki Sayfa (Sol Ok / K)", position="top")
 
         self.entry_page = ctk.CTkEntry(
             right_ctrl,
-            width=36,
-            height=26,
+            width=46,
+            height=30,
             justify="center",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
             fg_color=COLORS["input_bg"],
             border_color=COLORS["sand_border"],
             text_color=COLORS["text_main"],
@@ -820,36 +828,36 @@ class ReaderLayoutMixin:
         self.lbl_page_count = ctk.CTkLabel(
             right_ctrl,
             text="/ 0",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
             text_color=COLORS["text_muted"],
         )
-        self.lbl_page_count.pack(side="left", padx=(2, 3))
+        self.lbl_page_count.pack(side="left", padx=(3, 4))
 
         btn_next = ctk.CTkButton(
             right_ctrl,
             text="▶",
             command=self.next_page,
-            width=24,
-            height=26,
-            corner_radius=6,
-            font=ctk.CTkFont(size=10),
+            width=30,
+            height=30,
+            corner_radius=7,
+            font=ctk.CTkFont(size=12),
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,
             border_color=COLORS["sand_border"],
             text_color=COLORS["sand_text"],
         )
-        btn_next.pack(side="left", padx=(0, 3))
+        btn_next.pack(side="left", padx=(0, 4))
         ModernTooltip(btn_next, "Sonraki Sayfa (Sağ Ok / J)", position="top")
 
         btn_rot = ctk.CTkButton(
             right_ctrl,
             text="",
-            image=self.icons["rotate"],
+            image=self._bottom_icons.get("rotate", self.icons["rotate"]),
             command=self.rotate_current_view,
-            width=28,
-            height=26,
-            corner_radius=6,
+            width=34,
+            height=30,
+            corner_radius=7,
             fg_color="#F0F9FF",
             hover_color="#E0F2FE",
             border_width=1,
@@ -858,19 +866,19 @@ class ReaderLayoutMixin:
         btn_rot.pack(side="left", padx=(1, 2))
         ModernTooltip(btn_rot, "Aktif sayfayı 90° sağa döndür", position="top")
 
-        ctk.CTkFrame(right_ctrl, width=1, height=18, fg_color=COLORS["border"]).pack(side="left", padx=6)
+        ctk.CTkFrame(right_ctrl, width=1, height=22, fg_color=COLORS["border"]).pack(side="left", padx=7)
 
         self.btn_mode_single = ctk.CTkButton(
             right_ctrl,
             text="",
-            image=self.icons["mode_single"],
-            width=30,
-            height=26,
-            corner_radius=6,
-            fg_color=COLORS["peach_bg"],
-            hover_color=COLORS["peach_hover"],
+            image=self._bottom_icons.get("mode_single", self.icons["mode_single"]),
+            width=36,
+            height=30,
+            corner_radius=7,
+            fg_color=COLORS["sand_bg"],
+            hover_color=COLORS["sand_hover"],
             border_width=1,
-            border_color=COLORS["peach_border"],
+            border_color=COLORS["sand_border"],
             command=lambda: self.set_view_mode("single"),
         )
         self.btn_mode_single.pack(side="left", padx=2)
@@ -879,10 +887,10 @@ class ReaderLayoutMixin:
         self.btn_mode_double = ctk.CTkButton(
             right_ctrl,
             text="",
-            image=self.icons["mode_double"],
-            width=30,
-            height=26,
-            corner_radius=6,
+            image=self._bottom_icons.get("mode_double", self.icons["mode_double"]),
+            width=36,
+            height=30,
+            corner_radius=7,
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,
@@ -895,29 +903,29 @@ class ReaderLayoutMixin:
         self.btn_mode_continuous = ctk.CTkButton(
             right_ctrl,
             text="",
-            image=self.icons["mode_continuous"],
-            width=30,
-            height=26,
-            corner_radius=6,
-            fg_color=COLORS["sand_bg"],
-            hover_color=COLORS["sand_hover"],
+            image=self._bottom_icons.get("mode_continuous", self.icons["mode_continuous"]),
+            width=36,
+            height=30,
+            corner_radius=7,
+            fg_color=COLORS["peach_bg"],
+            hover_color=COLORS["peach_hover"],
             border_width=1,
-            border_color=COLORS["sand_border"],
+            border_color=COLORS["peach_border"],
             command=lambda: self.set_view_mode("continuous"),
         )
         self.btn_mode_continuous.pack(side="left", padx=2)
         ModernTooltip(self.btn_mode_continuous, "Sürekli Kayan Sayfalar", position="top")
 
-        ctk.CTkFrame(right_ctrl, width=1, height=18, fg_color=COLORS["border"]).pack(side="left", padx=8)
+        ctk.CTkFrame(right_ctrl, width=1, height=22, fg_color=COLORS["border"]).pack(side="left", padx=8)
 
         btn_zoom_out = ctk.CTkButton(
             right_ctrl,
             text="−",
             command=self.zoom_out,
-            width=24,
-            height=24,
-            corner_radius=6,
-            font=ctk.CTkFont(size=12, weight="bold"),
+            width=30,
+            height=30,
+            corner_radius=7,
+            font=ctk.CTkFont(size=15, weight="bold"),
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,
@@ -932,12 +940,13 @@ class ReaderLayoutMixin:
             from_=0.25,
             to=5.0,
             number_of_steps=95,
-            width=96,
+            width=112,
+            height=18,
             button_color=COLORS["peach_accent"],
             progress_color=COLORS["peach_border"],
             command=self._on_zoom_slider_change,
         )
-        self.zoom_slider.pack(side="left", padx=4)
+        self.zoom_slider.pack(side="left", padx=5)
         self.zoom_slider.set(1.0)
         ModernTooltip(self.zoom_slider, "Yakınlaştırma Ölçeği", position="top")
 
@@ -945,10 +954,10 @@ class ReaderLayoutMixin:
             right_ctrl,
             text="+",
             command=self.zoom_in,
-            width=24,
-            height=24,
-            corner_radius=6,
-            font=ctk.CTkFont(size=12, weight="bold"),
+            width=30,
+            height=30,
+            corner_radius=7,
+            font=ctk.CTkFont(size=15, weight="bold"),
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,
@@ -961,20 +970,20 @@ class ReaderLayoutMixin:
         self.lbl_zoom = ctk.CTkLabel(
             right_ctrl,
             text="Sığdır",
-            width=42,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            width=50,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
             text_color=COLORS["text_main"],
         )
-        self.lbl_zoom.pack(side="left", padx=(2, 4))
+        self.lbl_zoom.pack(side="left", padx=(3, 4))
 
         btn_fit = ctk.CTkButton(
             right_ctrl,
             text="Sığdır",
             command=self.set_fit_to_page,
-            width=54,
-            height=24,
-            corner_radius=6,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            width=64,
+            height=30,
+            corner_radius=7,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             fg_color=COLORS["sand_bg"],
             hover_color=COLORS["sand_hover"],
             border_width=1,

@@ -1,12 +1,23 @@
 {
-  "version": "3.7.2",
+  "version": "3.7.3",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-25 19:39 UTC",
-  "notes": "v3.7.2: 1.225+ sayfalik buyuk PDF'lerde 13.475 HWND nedeniyle donma ve ikon kaybolmasini bitiren tek-Canvas gercek sanallastirma (LRU + gorunur-oncelikli isci), id(img) onbellek cakismasiyla degisen Surekli Kayan Sayfalar (mode_continuous) dahil 10 ikonun 4x net gercek sekillerine dondurulmesi ve sol Sayfalar onizleme panelinde scrollbar / ortalama iyilestirmesi.",
+  "published_at": "2026-12-25 19:56 UTC",
+  "notes": "v3.7.3: Yeni belgeler artik otomatik Surekli Kayan Sayfa (continuous + width) modunda acilir; alt sag sayfa/yakinlastirma barinin ikonlari (22x22) ve puntolari buyutuldu; Gezinme -> Icindekiler basliklari kapali (collapse) olarak acilir; acik, dolgulu ve cift oklarin asiri buyuk uclari ~3x kucultulerek orantili vektor /AP/N ok baslarina kavusturuldu.",
   "patch_url": "Cikti/guncelleme_paketi.zip",
-  "patch_sha256": "105b1c0b21c503985951227d9d43eb6e2a9d29e74f35fd27d3f124bade110990",
-  "patch_size": 474787,
+  "patch_sha256": "a3949755d6bee326d36f2fe62807147ab14615140a679f89923c7a600bc2046e",
+  "patch_size": 476847,
   "release_history": [
+    {
+      "version": "3.7.3",
+      "date": "2026-12-25",
+      "title": "Varsayılan Sürekli Kaydırma, Büyütülmüş Alt Bar, Kapalı Gezinme Başlıkları & Zarif Ok Başları",
+      "highlights": [
+        "Varsayılan Sürekli Kayan Sayfa Modu: Uygulama ve yeni açılan PDF belgeleri artık otomatik olarak Sürekli Kayan Sayfalar (continuous + genişliğe sığdır) modunda açılır (önceden kaydedilmiş belge oturumu tercihleri korunmaya devam eder).",
+        "Büyütülmüş Alt Sayfa & Yakınlaştırma Çubuğu: Sağ alttaki sayfa numarası, döndürme, görünüm modu ve yakınlaştırma kontrollerinin ikonları (22×22 keskin 4x DPI) ve yazı puntoları büyütülerek okunaklılık artırıldı.",
+        "Kapalı (Collapsed) Başlayan Gezinme İçindekiler Ağacı: Gezinme panelindeki tüm başlıklar artık kapalı şekilde açılır; kullanıcı yalnızca istediği başlığı genişletebilir veya sağ üstteki ▸/▾ düğmesiyle tümünü açıp kapatabilir.",
+        "Orantılı ve Zarif Ok Başları: Açık ok, dolgulu üçgen ok ve çift yönlü ok anotasyonlarında PyMuPDF'nin aşırı büyük varsayılan ok başları yerine çizgi kalınlığıyla dengeli, yaklaşık 3 kat daha kompakt vektör ok ucu görünümü (/AP/N), kesikli çizgide sağlam ok ucu ve uyumlu canlı çizim önizlemesi eklendi."
+      ]
+    },
     {
       "version": "3.7.2",
       "date": "2026-12-25",

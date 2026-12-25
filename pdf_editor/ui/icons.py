@@ -298,23 +298,23 @@ def create_modern_icons() -> dict[str, ctk.CTkImage]:
     d.ellipse([46, 10, 56, 20], fill="#334155")
     set_icon("shape_line", im, 18, with_large=True)
 
-    # Tek Yönlü Açık Ok
+    # Tek Yönlü Açık Ok (orantılı zarif ok başı)
     im, d = _new_icon_canvas()
     d.line([12, 50, 50, 14], fill="#2563EB", width=5)
-    d.line([30, 14, 50, 14, 50, 34], fill="#2563EB", width=5)
+    d.line([36, 14, 50, 14, 50, 28], fill="#2563EB", width=5)
     set_icon("shape_arrow_open", im, 18, with_large=True)
 
-    # Dolgulu Üçgen Başlı Ok
+    # Dolgulu Üçgen Başlı Ok (orantılı küçük üçgen baş)
     im, d = _new_icon_canvas()
-    d.line([12, 50, 40, 24], fill="#EA580C", width=5)
-    d.polygon([(53, 11), (28, 16), (46, 34)], fill="#EA580C")
+    d.line([12, 50, 42, 22], fill="#EA580C", width=5)
+    d.polygon([(52, 12), (35, 17), (47, 29)], fill="#EA580C")
     set_icon("shape_arrow_closed", im, 18, with_large=True)
 
-    # Çift Yönlü Ok
+    # Çift Yönlü Ok (orantılı küçük ok başları)
     im, d = _new_icon_canvas()
-    d.line([14, 32, 50, 32], fill="#7C3AED", width=5)
-    d.polygon([(6, 32), (22, 20), (22, 44)], fill="#7C3AED")
-    d.polygon([(58, 32), (42, 20), (42, 44)], fill="#7C3AED")
+    d.line([16, 32, 48, 32], fill="#7C3AED", width=5)
+    d.polygon([(8, 32), (20, 23), (20, 41)], fill="#7C3AED")
+    d.polygon([(56, 32), (44, 23), (44, 41)], fill="#7C3AED")
     set_icon("shape_arrow_double", im, 18, with_large=True)
 
     # Görünüm Modları

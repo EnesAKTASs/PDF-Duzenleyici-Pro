@@ -78,8 +78,8 @@ class SumatraPDFReaderApp(
         self.current_page: int = 0
         self.total_pages: int = 0
         self.zoom_level: float = 1.0
-        self.fit_mode: str | None = "page"
-        self.view_mode: str = "single"
+        self.fit_mode: str | None = "width"
+        self.view_mode: str = "continuous"
         self.reading_theme: str = UI_THEMES[self.app_ui_theme]["reading_theme"]
         self.is_fullscreen: bool = False
         self.has_unsaved_annots: bool = False
@@ -103,7 +103,7 @@ class SumatraPDFReaderApp(
         self._toc_scan_pending: bool = False
         self._toc_filter_job: str | None = None
         self._toc_item_pages: dict[str, int] = {}
-        self._toc_expanded_all: bool = True
+        self._toc_expanded_all: bool = False
 
         # Etkileşim Modu ('select', 'edit_text', 'freetext', 'sticky', 'pen', 'shape')
         self.interaction_mode: str = "select"

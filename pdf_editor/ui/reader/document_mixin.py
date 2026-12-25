@@ -595,6 +595,10 @@ class ReaderDocumentMixin:
             self._toc_gen += 1
             self._toc_scan_pending = bool(st.get("toc_scan_pending", False))
             self.toc_search_var.set("")
+        # Gezinme açıldığında tüm başlıklar kapalı (collapsed) gelsin; kullanıcı istediğini genişletsin
+        self._toc_expanded_all = False
+        if hasattr(self, "btn_toc_expand"):
+            self.btn_toc_expand.configure(text="▸")
             self._apply_toc_result(list(st.get("toc_all_entries") or []), st.get("toc_source_kind", "empty"))
             if self._toc_scan_pending and str(self.left_sidebar) in self.paned_window.panes():
                 self._start_async_toc_scan()
@@ -808,9 +812,9 @@ class ReaderDocumentMixin:
                     "path": p_str,
                     "page": pg_idx,
                     "total_pages": st.get("total_pages", 0),
-                    "view_mode": st.get("view_mode", "single"),
+                    "view_mode": st.get("view_mode", "continuous"),
                     "zoom_level": st.get("zoom_level", 1.0),
-                    "fit_mode": st.get("fit_mode", "page"),
+                    "fit_mode": st.get("fit_mode", "width"),
                     "reading_theme": st.get("reading_theme", self.reading_theme),
                     "scroll_frac_y": st.get("scroll_frac_y", 0.0),
                 }
@@ -981,7 +985,9 @@ class ReaderDocumentMixin:
             # Sayfa boyut listesi yalnızca sürekli görünüm (continuous) gerektiğinde tembel hesaplanır
             self._page_sizes_pt = []
             self.current_page = 0
-            self.fit_mode = "width" if self.view_mode == "continuous" else "page"
+            # Yeni açılan belgeler otomatik olarak Sürekli Kayan Sayfa (continuous + genişliğe sığdır) modunda başlasın
+            self.view_mode = "continuous"
+            self.fit_mode = "width"
 
             saved_st = self._load_recent_doc_state(path)
             if isinstance(saved_st, dict):
@@ -1500,6 +1506,10 @@ class ReaderDocumentMixin:
             return
 
         self.toc_search_var.set("")
+        # Gezinme açıldığında tüm başlıklar kapalı (collapsed) gelsin; kullanıcı istediğini genişletsin
+        self._toc_expanded_all = False
+        if hasattr(self, "btn_toc_expand"):
+            self.btn_toc_expand.configure(text="▸")
 
         # Yerleşik yer imleri milisaniyeler içinde okunur; yoksa yalnızca Gezinme paneli açıkken arka planda tara
         raw_fast = self.doc.get_toc(simple=False)
@@ -1555,7 +1565,7 @@ class ReaderDocumentMixin:
                 "end",
                 text=f" {title}",
                 values=(str(p_idx + 1),),
-                open=self._toc_expanded_all or (lvl <= 1),
+                open=self._toc_expanded_all,
             )
             self._toc_item_pages[node_id] = p_idx
             parent_stack[lvl] = node_id

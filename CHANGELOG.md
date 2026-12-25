@@ -3,6 +3,13 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.7.3 — Varsayılan Sürekli Kaydırma, Büyütülmüş Alt Bar, Kapalı Gezinme Başlıkları & Zarif Ok Başları (2026-12-25)
+
+- Varsayılan Sürekli Kayan Sayfa Modu: Uygulama ve yeni açılan PDF belgeleri artık otomatik olarak Sürekli Kayan Sayfalar (continuous + genişliğe sığdır) modunda açılır (önceden kaydedilmiş belge oturumu tercihleri korunmaya devam eder).
+- Büyütülmüş Alt Sayfa & Yakınlaştırma Çubuğu: Sağ alttaki sayfa numarası, döndürme, görünüm modu ve yakınlaştırma kontrollerinin ikonları (22×22 keskin 4x DPI) ve yazı puntoları büyütülerek okunaklılık artırıldı.
+- Kapalı (Collapsed) Başlayan Gezinme İçindekiler Ağacı: Gezinme panelindeki tüm başlıklar artık kapalı şekilde açılır; kullanıcı yalnızca istediği başlığı genişletebilir veya sağ üstteki ▸/▾ düğmesiyle tümünü açıp kapatabilir.
+- Orantılı ve Zarif Ok Başları: Açık ok, dolgulu üçgen ok ve çift yönlü ok anotasyonlarında PyMuPDF'nin aşırı büyük varsayılan ok başları yerine çizgi kalınlığıyla dengeli, yaklaşık 3 kat daha kompakt vektör ok ucu görünümü (/AP/N), kesikli çizgide sağlam ok ucu ve uyumlu canlı çizim önizlemesi eklendi.
+
 ## v3.7.2 — 1.225+ Sayfalık Büyük PDF Sanallaştırması, İkon Karışması Düzeltmesi & Sayfa Önizleme İyileştirmeleri (2026-12-25)
 
 - Sanallaştırılmış (Virtualized) Görsel Sayfa Düzenleme: 1.225 sayfalık 29 MB gibi büyük PDF'lerde 13.475 alt widget (HWND) oluşturarak Windows'un 10.000 handle sınırını aşıp ikonların kaybolmasına ve uygulamanın donmasına neden olan mimari tek bir tk.Canvas üzerinde çalışan gerçek sanallaştırmaya geçirildi. Artık yalnızca ekranda görünen satırlar çizilir; görünür-öncelikli arka plan küçük resim işçisi ve LRU önbellek (220 PIL / 120 PhotoImage) sayesinde binlerce sayfa anında açılır ve akıcı kaydırılır.
