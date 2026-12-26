@@ -10,6 +10,7 @@ from PIL import Image, ImageTk
 import pymupdf
 
 from pdf_editor.config.theme import COLORS, FONT_FAMILY, get_resource_path
+from pdf_editor.core.ai_assistant import build_compare_ai_prompts, parse_page_citations
 from pdf_editor.core.pdf_compare import (
     compare_pdf_documents,
     format_comparison_report_markdown,
@@ -60,6 +61,9 @@ class PDFCompareDialog(ctk.CTkToplevel):
         self._pair_cache: OrderedDict[tuple[int, int, bool], dict] = OrderedDict()
         self._photo_refs: list[ImageTk.PhotoImage] = []
         self._page_row_btns: dict[int, ctk.CTkButton] = {}
+        self._ai_comment_win: ctk.CTkToplevel | None = None
+        self._ai_comment_cancel: threading.Event | None = None
+        self._ai_comment_gen: int = 0
 
         self.title("İki PDF Karşılaştırma (Görsel & Metin Farkları)")
         self.geometry("1220x820")
@@ -207,9 +211,9 @@ class PDFCompareDialog(ctk.CTkToplevel):
 
         ctk.CTkButton(
             ctrl_bar,
-            text="📄 Rapor Kaydet (.md)",
+            text="📄 Rapor (.md)",
             command=self.export_report_dialog,
-            width=142,
+            width=108,
             height=29,
             corner_radius=7,
             font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
@@ -219,6 +223,21 @@ class PDFCompareDialog(ctk.CTkToplevel):
             border_color=COLORS["sage_border"],
             text_color=COLORS["sage_text"],
         ).pack(side="right", padx=(4, 10), pady=6)
+
+        self.btn_ai_comment = ctk.CTkButton(
+            ctrl_bar,
+            text="✨ AI Yorumla",
+            command=self.open_ai_comparison_commentary,
+            width=108,
+            height=29,
+            corner_radius=7,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+            fg_color="#4F46E5",
+            hover_color="#4338CA",
+            text_color="#FFFFFF",
+        )
+        self.btn_ai_comment.pack(side="right", padx=(4, 2), pady=6)
+        ModernTooltip(self.btn_ai_comment, "İki PDF arasındaki önemli farkları ve riskleri Yapay Zekâ ile Türkçe özetle")
 
         ctk.CTkButton(
             ctrl_bar,
@@ -917,11 +936,195 @@ class PDFCompareDialog(ctk.CTkToplevel):
         except Exception as exc:
             messagebox.showerror("Hata", f"Rapor kaydedilemedi:\n{exc}", parent=self)
 
+    def open_ai_comparison_commentary(self):
+        """Karşılaştırma farklarını mevcut AI anahtarıyla özetleyen ve [S.N] atıflarıyla sayfaya zıplayan pencereyi açar."""
+        if not self.report:
+            messagebox.showinfo("Bilgi", "Önce iki PDF dosyasını karşılaştırın.", parent=self)
+            return
+        app = self._master_app
+        if app is None or not hasattr(app, "translation_config"):
+            messagebox.showwarning("AI Kullanılamıyor", "AI yapılandırmasına erişilemedi.", parent=self)
+            return
+        if not app.translation_config.is_ready():
+            messagebox.showwarning("AI Ayarı Gerekli", "Önce AI Ayarlarından API anahtarı girin veya yerel Ollama seçin.", parent=self)
+            app.open_translation_settings()
+            return
+
+        if self._ai_comment_win is not None and self._ai_comment_win.winfo_exists():
+            self._ai_comment_win.lift()
+            self._ai_comment_win.focus_force()
+            return
+
+        win = ctk.CTkToplevel(self)
+        win.title("AI Fark Analizi & Risk Yorumu")
+        win.geometry("680x520")
+        win.minsize(520, 380)
+        win.configure(fg_color=COLORS["bg_main"])
+        win.transient(self)
+        self._ai_comment_win = win
+        dark = self._is_dark_ui()
+
+        lbl_st = ctk.CTkLabel(
+            win,
+            text="⏳ Farklar Yapay Zekâ tarafından analiz ediliyor...",
+            anchor="w",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            text_color=COLORS["text_main"],
+        )
+        lbl_st.pack(fill="x", padx=14, pady=(12, 6))
+
+        wrap = tk.Frame(win, bg=COLORS["input_bg"], highlightbackground=COLORS["border"], highlightthickness=1)
+        wrap.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        wrap.grid_columnconfigure(0, weight=1)
+        wrap.grid_rowconfigure(0, weight=1)
+        txt = tk.Text(
+            wrap,
+            wrap="word",
+            bd=0,
+            padx=12,
+            pady=10,
+            spacing2=2,
+            spacing3=3,
+            font=(FONT_FAMILY, 11),
+            bg=COLORS["input_bg"],
+            fg=COLORS["text_main"],
+            state="disabled",
+        )
+        txt.grid(row=0, column=0, sticky="nsew")
+        self._ai_comment_status = lbl_st
+        self._ai_comment_text = txt
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=txt.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        txt.configure(yscrollcommand=sb.set)
+        txt.tag_configure(
+            "citation",
+            font=(FONT_FAMILY, 10, "bold"),
+            foreground="#C7D2FE" if dark else "#3730A3",
+            background="#312E81" if dark else "#EEF2FF",
+            underline=True,
+        )
+        txt.tag_bind("citation", "<Enter>", lambda _e: txt.configure(cursor="hand2"))
+        txt.tag_bind("citation", "<Leave>", lambda _e: txt.configure(cursor="arrow"))
+
+        result_holder = {"text": ""}
+
+        def _copy_ai():
+            if result_holder["text"]:
+                win.clipboard_clear()
+                win.clipboard_append(result_holder["text"])
+                lbl_st.configure(text="✓ AI yorumu panoya kopyalandı.")
+
+        def _close_ai():
+            self._ai_comment_gen += 1
+            if self._ai_comment_cancel is not None:
+                self._ai_comment_cancel.set()
+                self._ai_comment_cancel = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._ai_comment_win = None
+
+        btm = ctk.CTkFrame(win, fg_color="transparent")
+        btm.pack(fill="x", padx=14, pady=(0, 12))
+        ctk.CTkButton(
+            btm, text="📋 Kopyala", width=92, height=30, corner_radius=7,
+            fg_color=COLORS["sand_bg"], hover_color=COLORS["sand_hover"], text_color=COLORS["sand_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), command=_copy_ai,
+        ).pack(side="left")
+        ctk.CTkButton(
+            btm, text="Kapat", width=82, height=30, corner_radius=7,
+            fg_color=COLORS["peach_bg"], hover_color=COLORS["peach_hover"], text_color=COLORS["peach_text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"), command=_close_ai,
+        ).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", _close_ai)
+
+        self._ai_comment_gen += 1
+        gen = self._ai_comment_gen
+        cancel_ev = threading.Event()
+        self._ai_comment_cancel = cancel_ev
+        sys_p, usr_p = build_compare_ai_prompts(self.report)
+        pid = app.translation_config.active_provider
+        pcfg = app.translation_config.get_provider_config(pid)
+
+        def _on_chunk(g, ch):
+            if g != self._ai_comment_gen or self._closed or not win.winfo_exists():
+                return
+            result_holder["text"] += ch
+            txt.configure(state="normal")
+            txt.insert("end", ch)
+            txt.see("end")
+            txt.configure(state="disabled")
+
+        def _on_done(g, full_txt):
+            if g != self._ai_comment_gen or self._closed or not win.winfo_exists():
+                return
+            final = (full_txt or result_holder["text"]).strip()
+            result_holder["text"] = final
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            pos = 0
+            for idx_c, c in enumerate(parse_page_citations(final)):
+                if c["start"] > pos:
+                    txt.insert("end", final[pos : c["start"]])
+                tn = f"cmp_cite_{idx_c}"
+                txt.insert("end", c["label"], ("citation", tn))
+                pg_i = int(c["page_idx"])
+                txt.tag_bind(tn, "<Button-1>", lambda _e, p=pg_i: (self.select_page(p), self.lift()))
+                pos = c["end"]
+            if pos < len(final):
+                txt.insert("end", final[pos:])
+            txt.configure(state="disabled")
+            lbl_st.configure(text="✓ AI fark analizi tamamlandı • [S.N] atıflarına tıklayarak sayfaya gidin.")
+
+        def _on_err(g, err_s):
+            if g != self._ai_comment_gen or self._closed or not win.winfo_exists():
+                return
+            lbl_st.configure(text="⚠ AI analizi alınamadı.")
+            txt.configure(state="normal")
+            txt.insert("end", f"\n⚠ {err_s}\n")
+            txt.configure(state="disabled")
+
+        self.dispatcher.begin_work()
+
+        def _worker():
+            try:
+                full = app.translator_service.stream_chat(
+                    provider=pid,
+                    provider_cfg=pcfg,
+                    system_prompt=sys_p,
+                    messages=[{"role": "user", "content": usr_p}],
+                    temperature=0.2,
+                    max_tokens=3072,
+                    on_chunk=lambda ch: self.dispatcher.post(_on_chunk, gen, ch),
+                    cancel_event=cancel_ev,
+                )
+                if not cancel_ev.is_set():
+                    self.dispatcher.post(_on_done, gen, full)
+            except Exception as exc:
+                if not cancel_ev.is_set():
+                    self.dispatcher.post(_on_err, gen, str(exc))
+            finally:
+                self.dispatcher.post(self.dispatcher.end_work)
+
+        threading.Thread(target=_worker, name="pdfpro-compare-ai", daemon=True).start()
+
     def _on_close(self):
         if self._closed:
             return
         self._closed = True
         self._compare_gen += 1
+        self._ai_comment_gen += 1
+        if self._ai_comment_cancel is not None:
+            self._ai_comment_cancel.set()
+            self._ai_comment_cancel = None
+        if self._ai_comment_win is not None:
+            try:
+                if self._ai_comment_win.winfo_exists():
+                    self._ai_comment_win.destroy()
+            except Exception:
+                pass
+            self._ai_comment_win = None
         if self._cancel_event is not None:
             self._cancel_event.set()
         for attr in ("_resize_job", "_crisp_icon_job"):

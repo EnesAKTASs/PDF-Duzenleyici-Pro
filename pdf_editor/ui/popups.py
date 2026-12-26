@@ -694,6 +694,7 @@ class SelectionToolbarPopup(ctk.CTkFrame):
         auto_enabled: bool = True,
         on_edit_text=None,
         on_redact=None,
+        on_ai_action=None,
     ):
         super().__init__(
             master,
@@ -704,6 +705,8 @@ class SelectionToolbarPopup(ctk.CTkFrame):
             height=36,
         )
         self._on_markup = on_markup
+        self._on_ai_action = on_ai_action
+        self._ai_menu = None
 
         if on_translate is not None:
             btn_tr = ctk.CTkButton(
@@ -722,6 +725,26 @@ class SelectionToolbarPopup(ctk.CTkFrame):
             )
             btn_tr.pack(side="left", padx=(4, 2), pady=4)
             ModernTooltip(btn_tr, "Bağlama göre Yapay Zekâ ile çevir (Ctrl+T)", position="top")
+
+        if on_ai_action is not None:
+            self._btn_ai_menu = ctk.CTkButton(
+                self,
+                text="AI ▾",
+                command=self._open_ai_dropdown,
+                width=48,
+                height=26,
+                corner_radius=7,
+                font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+                fg_color="#F5F3FF",
+                hover_color="#EDE9FE",
+                border_width=1,
+                border_color="#C4B5FD",
+                text_color="#5B21B6",
+            )
+            self._btn_ai_menu.pack(side="left", padx=(0, 2), pady=4)
+            ModernTooltip(self._btn_ai_menu, "AI Hızlı Aksiyonlar: Basitleştir, Açıkla, Maddelere Böl, Terim Çıkar", position="top")
+        else:
+            self._btn_ai_menu = None
 
         if on_edit_text is not None:
             btn_ed = ctk.CTkButton(
@@ -834,7 +857,8 @@ class SelectionToolbarPopup(ctk.CTkFrame):
             ModernTooltip(self.btn_auto_tr, "Metin seçer seçmez otomatik çeviri balonu açılsın mı? (Aç/Kapa)", position="top")
 
         self.update_idletasks()
-        min_w = 720 if (on_edit_text is not None and on_redact is not None) else (645 if on_edit_text is not None else 580)
+        base_min = 720 if (on_edit_text is not None and on_redact is not None) else (645 if on_edit_text is not None else 580)
+        min_w = base_min + (50 if on_ai_action is not None else 0)
         bar_w = max(self.winfo_reqwidth(), min_w)
         bar_h = 36
         master_w = max(master.winfo_width(), 620)
@@ -850,6 +874,40 @@ class SelectionToolbarPopup(ctk.CTkFrame):
         self.bar_rect = (px, py, px + bar_w, py + bar_h)
         self.place(x=px, y=py)
         self.lift()
+
+    def _open_ai_dropdown(self):
+        if self._on_ai_action is None or self._btn_ai_menu is None:
+            return
+        if self._ai_menu is not None:
+            try:
+                self._ai_menu.destroy()
+            except Exception:
+                pass
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg=COLORS["bg_surface"],
+            fg=COLORS["text_main"],
+            activebackground=COLORS["peach_bg"],
+            activeforeground=COLORS["text_main"],
+            font=(FONT_FAMILY, 10),
+        )
+        menu.add_command(label="✨ Basitleştir (Sade Anlat)", command=lambda: self._on_ai_action("simplify"))
+        menu.add_command(label="🎓 Akademik / Teknik Açıkla", command=lambda: self._on_ai_action("explain"))
+        menu.add_command(label="📋 Madde Madde Çıkar", command=lambda: self._on_ai_action("bullets"))
+        menu.add_command(label="📚 Anahtar Terimleri Çıkar (Sözlük)", command=lambda: self._on_ai_action("terms"))
+        menu.add_separator()
+        menu.add_command(label="💬 AI Sohbet'e Gönder...", command=lambda: self._on_ai_action("chat"))
+        self._ai_menu = menu
+        try:
+            rx = self._btn_ai_menu.winfo_rootx()
+            ry = self._btn_ai_menu.winfo_rooty() + self._btn_ai_menu.winfo_height() + 2
+            menu.tk_popup(rx, ry)
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
 
     def _emit_markup(self, kind: str, color_rgb=None):
         if color_rgb is None:
@@ -904,8 +962,10 @@ class TranslationBubblePopup(ctk.CTkFrame):
         on_summarize=None,
         on_explain=None,
         on_add_glossary=None,
+        on_speak=None,
+        on_continue_chat=None,
     ):
-        self.pop_w, self.pop_h = 528, 310
+        self.pop_w, self.pop_h = 608, 322
         super().__init__(
             master,
             width=self.pop_w,
@@ -922,6 +982,8 @@ class TranslationBubblePopup(ctk.CTkFrame):
         self._on_summarize = on_summarize
         self._on_explain = on_explain
         self._on_add_glossary = on_add_glossary
+        self._on_speak = on_speak
+        self._on_continue_chat = on_continue_chat
         self._on_open_settings = on_open_settings
         self._on_close = on_close
         self._drag_off: tuple[int, int] | None = None
@@ -1157,6 +1219,41 @@ class TranslationBubblePopup(ctk.CTkFrame):
         )
         self.btn_retry.pack(side="right")
         ModernTooltip(self.btn_retry, "Önbelleği atlayıp yeniden oluştur")
+
+        if self._on_continue_chat is not None:
+            self.btn_to_chat = ctk.CTkButton(
+                footer,
+                text="💬",
+                command=lambda: self._on_continue_chat(self.get_translation_text()),
+                width=30,
+                height=28,
+                corner_radius=8,
+                fg_color="#EEF2FF",
+                hover_color="#E0E7FF",
+                border_width=1,
+                border_color="#C7D2FE",
+                text_color="#3730A3",
+                font=ctk.CTkFont(size=12),
+            )
+            self.btn_to_chat.pack(side="right", padx=(0, 3))
+            ModernTooltip(self.btn_to_chat, "Bu sonucu AI Sohbet paneline aktarıp soru sormaya devam et")
+        if self._on_speak is not None:
+            self.btn_speak = ctk.CTkButton(
+                footer,
+                text="🔊",
+                command=lambda: self._on_speak(self.get_translation_text()),
+                width=30,
+                height=28,
+                corner_radius=8,
+                fg_color=COLORS["sand_bg"],
+                hover_color=COLORS["sand_hover"],
+                border_width=1,
+                border_color=COLORS["sand_border"],
+                text_color=COLORS["sand_text"],
+                font=ctk.CTkFont(size=12),
+            )
+            self.btn_speak.pack(side="right", padx=(0, 3))
+            ModernTooltip(self.btn_speak, "Sonucu sesli oku")
 
         self.txt_result = ctk.CTkTextbox(
             self,

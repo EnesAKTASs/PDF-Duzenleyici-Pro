@@ -84,6 +84,12 @@ from pdf_editor.core.handwriting_ocr import (
     embed_handwriting_text_layer_on_page,
     insert_handwriting_freetext_on_page,
 )
+from pdf_editor.core.ai_assistant import (
+    build_selection_ai_prompts,
+    extract_best_snippet_for_citation,
+    format_toc_section_range,
+    parse_extracted_terms,
+)
 from pdf_editor.core.history import (
     DocumentCommandHistory,
     PageSnapshot,
@@ -186,6 +192,8 @@ from pdf_editor.ui.update_dialog import RemoteUpdateDialog
 from pdf_editor.ui.print_dialog import PrintDialog
 from pdf_editor.ui.handwriting_dialog import HandwritingOcrDialog
 from pdf_editor.ui.compare_dialog import PDFCompareDialog
+from pdf_editor.ui.ai_chat_panel import AiChatPanel
+from pdf_editor.ui.ai_summary_dialog import AiSummaryDialog
 from pdf_editor.ui.widgets import ModernTooltip, UiDispatcher
 
 ctk.set_appearance_mode("Light")
@@ -227,6 +235,8 @@ def apply_reading_theme_to_pil(img: Image.Image, theme_key: str) -> Image.Image:
 
 __all__ = [
     "APP_VERSION",
+    "AiChatPanel",
+    "AiSummaryDialog",
     "COLORS",
     "DEFAULT_CONFIG_DIR",
     "DocumentCommandHistory",
@@ -297,6 +307,7 @@ __all__ = [
     "apply_widget_value",
     "bisect",
     "build_line_selection_rects",
+    "build_selection_ai_prompts",
     "build_translation_prompts",
     "capture_catalog_acro_state",
     "capture_page_snapshot",
@@ -335,6 +346,7 @@ __all__ = [
     "extract_tables_from_document",
     "extract_tables_from_page",
     "extract_tables_from_region_image",
+    "extract_best_snippet_for_citation",
     "filedialog",
     "find_closest_sticky_theme",
     "find_ink_at",
@@ -343,6 +355,7 @@ __all__ = [
     "flatten_document_annotations",
     "flush_sticky_cache_to_doc",
     "format_annotations_export",
+    "format_toc_section_range",
     "get_cached_ocr_languages_fast",
     "get_resource_path",
     "get_tts_engine",
@@ -364,6 +377,7 @@ __all__ = [
     "offset_page_widgets",
     "offset_projected_text",
     "os",
+    "parse_extracted_terms",
     "parse_page_range_spec",
     "prewarm_ocr_daemon",
     "project_page_text",

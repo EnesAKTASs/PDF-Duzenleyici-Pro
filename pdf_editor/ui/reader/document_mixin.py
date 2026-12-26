@@ -327,6 +327,11 @@ class ReaderDocumentMixin:
                 pass
         if hasattr(self, "_sync_translate_cfg_btn_styles"):
             self._sync_translate_cfg_btn_styles()
+        if hasattr(self, "ai_chat_panel"):
+            try:
+                self.ai_chat_panel.apply_theme()
+            except Exception:
+                pass
 
         if hasattr(self, "zoom_slider"):
             try:
@@ -1410,6 +1415,18 @@ class ReaderDocumentMixin:
             except Exception:
                 pass
             self._compare_dialog = None
+        if getattr(self, "_ai_summary_dialog", None) is not None:
+            try:
+                if self._ai_summary_dialog.winfo_exists():
+                    self._ai_summary_dialog._on_close()
+            except Exception:
+                pass
+            self._ai_summary_dialog = None
+        if hasattr(self, "ai_chat_panel"):
+            try:
+                self.ai_chat_panel.cleanup()
+            except Exception:
+                pass
         if getattr(self, "_tts_engine", None) is not None:
             try:
                 self._tts_engine.shutdown()

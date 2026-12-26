@@ -218,6 +218,7 @@ class SumatraPDFReaderApp(
         self._print_dialog: PrintDialog | None = None
         self._handwriting_dialog: HandwritingOcrDialog | None = None
         self._compare_dialog: PDFCompareDialog | None = None
+        self._ai_summary_dialog: AiSummaryDialog | None = None
         self._widget_popup: InlineWidgetEditorPopup | None = None
         self._snapshot_toast: SnapshotToastPopup | None = None
         self._signature_store = SignatureStore()

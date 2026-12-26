@@ -3,6 +3,13 @@
 **PDF Düzenleyici Pro** için tüm sürümlerde yapılan yenilikler ve iyileştirmeler aşağıda listelenmiştir.
 Uygulama içinden **Güncelle** butonuna basarak bu yenilikleri tek tıkla indirebilirsiniz.
 
+## v3.9.0 — Yapay Zekâ Faz 1: Kaynaklı PDF ile Sohbet, Map-Reduce Belge Özeti, Seçili Metin AI Menüsü & Karşılaştırma AI Yorumu (2026-12-26)
+
+- Özel 'Yapay Zekâ' Şerit Sekmesi & 4x Yüksek-DPI İkonlar: Tüm AI araçları (PDF ile Sohbet, Belge Özeti, Sayfa/Bölüm Özeti, Basitleştir, Akademik Açıkla, Maddelere Böl, Terim Çıkar, AI Çevir, El Yazısı OCR ve Karşılaştırma AI Yorum) tek bir temiz sekmede toplandı; Giriş şeridine hızlı AI Sohbet kısayolu eklendi.
+- Sağ Panel 'AI Sohbet' — Kaynak Atıflı ([S.N]) Çoklu Belge RAG Asistanı: Saf Python Türkçe-uyumlu BM25 arama motoruyla (ek kütüphane olmadan) 1.000+ sayfalık PDF'lerle ve 'Açık Sekmeler' modunda birden çok belgeyle aynı anda sohbet edin. Tıklanabilir [S.N] ve [belge.pdf • S.N] atıfları ilgili sekmeye/sayfaya atlayıp alıntıyı vurgular; sohbet geçmişi belge bazında SQLite'da saklanır, tek tıkla kopyalanabilir, sesli dinlenebilir veya nota eklenebilir.
+- AI Belge, Sayfa Aralığı & İçindekiler Bölümü Özeti: Yönetici Özeti, Kısa Maddeler, Çalışma & Kavramlar ve Tarih/Sayı/Kararlar biçimlerinde streaming özetleme; uzun PDF'ler için otomatik map-reduce dilimleme, işlem öncesi token/gizlilik şeridi (Bulut / Yerel Ollama), sol İçindekiler ağacına sağ tık 'Bu Bölümü AI ile Özetle', 'Sesli Özet Dinle' ve .md dışa aktarma.
+- Seçili Metin 'AI ▾' Menüsü & İki PDF Karşılaştırma AI Yorumu: Seçim çubuğuna Basitleştir, Akademik Açıkla, Madde Madde Çıkar, Anahtar Terimleri Çıkar (toplu Belge Sözlüğü'ne ekleme) ve AI Sohbet'e gönder aksiyonları eklendi; çeviri balonuna Sesli Oku ve Sohbete Aktar butonları bağlandı; İki PDF Karşılaştırma penceresine '✨ AI Yorumla' risk/değişiklik analizi ve [S.N] sayfa zıplaması eklendi.
+
 ## v3.8.0 — AES-256 PDF Şifreleme, İki PDF Karşılaştırma, Masaüstü İlk Sayfa Önizlemesi, Sayfalar Arası Seçim & Derin Optimizasyon (2026-12-26)
 
 - PDF Şifreleme & Parola Kaldırma (AES-256): Dosya menüsü, Form & İmza şeridi ve Araçlar → Şifrele / Kaldır sekmesiyle PDF'lere 256-bit AES açılış parolası ve yazdırma/kopyalama/düzenleme izin kısıtlamaları ekleme veya mevcut parola/kısıtlamaları atomik kayıtla kaldırma özelliği eklendi.

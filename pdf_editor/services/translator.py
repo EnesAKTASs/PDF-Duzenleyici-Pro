@@ -814,6 +814,23 @@ class TranslationCache:
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_history_doc_created ON translation_history (doc_key, created_at DESC)"
                     )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS ai_chat_messages (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            doc_key TEXT NOT NULL,
+                            scope TEXT NOT NULL DEFAULT 'single',
+                            role TEXT NOT NULL,
+                            content TEXT NOT NULL,
+                            provider TEXT NOT NULL DEFAULT '',
+                            model TEXT NOT NULL DEFAULT '',
+                            created_at REAL NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_aichat_doc_created ON ai_chat_messages (doc_key, id ASC)"
+                    )
                 self._schema_ready = True
                 return conn
             except Exception:
@@ -1108,6 +1125,89 @@ class TranslationCache:
             except Exception:
                 pass
 
+    # --- Belge Bazlı AI Sohbet Geçmişi ---
+    def get_chat_messages(self, doc_key: str, limit: int = 80) -> list[dict]:
+        if not doc_key:
+            return []
+        eff_lim = max(1, int(limit))
+        with self._lock:
+            try:
+                with closing(self._open_conn()) as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT role, content, provider, model, scope, created_at
+                        FROM (
+                            SELECT id, role, content, provider, model, scope, created_at
+                            FROM ai_chat_messages
+                            WHERE doc_key = ?
+                            ORDER BY id DESC
+                            LIMIT ?
+                        ) sub
+                        ORDER BY id ASC
+                        """,
+                        (doc_key, eff_lim),
+                    ).fetchall()
+                return [
+                    {
+                        "role": str(r[0]),
+                        "content": str(r[1]),
+                        "provider": str(r[2]),
+                        "model": str(r[3]),
+                        "scope": str(r[4]),
+                        "created_at": float(r[5]),
+                    }
+                    for r in rows
+                ]
+            except Exception:
+                return []
+
+    def append_chat_message(
+        self,
+        doc_key: str,
+        role: str,
+        content: str,
+        provider: str = "",
+        model: str = "",
+        scope: str = "single",
+    ):
+        clean_txt = (content or "").strip()
+        if not doc_key or not clean_txt:
+            return
+        clean_role = "assistant" if role == "assistant" else "user"
+        with self._lock:
+            try:
+                with closing(self._open_conn()) as conn:
+                    with conn:
+                        conn.execute(
+                            """
+                            INSERT INTO ai_chat_messages (doc_key, scope, role, content, provider, model, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (doc_key, scope or "single", clean_role, clean_txt, provider or "", model or "", time.time()),
+                        )
+                        conn.execute(
+                            """
+                            DELETE FROM ai_chat_messages
+                            WHERE doc_key = ? AND id NOT IN (
+                                SELECT id FROM ai_chat_messages WHERE doc_key = ? ORDER BY id DESC LIMIT 120
+                            )
+                            """,
+                            (doc_key, doc_key),
+                        )
+            except Exception:
+                pass
+
+    def clear_chat_messages(self, doc_key: str):
+        if not doc_key:
+            return
+        with self._lock:
+            try:
+                with closing(self._open_conn()) as conn:
+                    with conn:
+                        conn.execute("DELETE FROM ai_chat_messages WHERE doc_key = ?", (doc_key,))
+            except Exception:
+                pass
+
 
 def _iter_sse_json_events(resp, cancel_event: threading.Event | None = None):
     """SSE (`data: {...}`) stream yanıtlarından çok satırlı event bloklarını eksiksiz çözer."""
@@ -1341,11 +1441,48 @@ class HybridTranslatorService:
         timeout: float | None = None,
         on_model_resolved: Callable[[str], None] | None = None,
     ) -> str:
+        return self.stream_chat(
+            provider=provider,
+            provider_cfg=provider_cfg,
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+            temperature=temperature,
+            max_tokens=4096,
+            on_chunk=on_chunk,
+            cancel_event=cancel_event,
+            timeout=timeout,
+            on_model_resolved=on_model_resolved,
+        )
+
+    def stream_chat(
+        self,
+        provider: str,
+        provider_cfg: dict[str, str],
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        temperature: float = 0.25,
+        max_tokens: int = 4096,
+        on_chunk: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        timeout: float | None = None,
+        on_model_resolved: Callable[[str], None] | None = None,
+    ) -> str:
+        """Tüm 5 AI sağlayıcı üzerinde çoklu tur (sohbet/özet/analiz) streaming çalıştırır."""
         info = TRANSLATOR_PROVIDERS[provider]
         base_url = assert_secure_endpoint_url(normalize_provider_base_url(provider, provider_cfg.get("base_url") or ""))
         model = (provider_cfg.get("model") or info["models"][0]).strip()
         api_key = provider_cfg.get("api_key", "").strip() or _env_fallback_key(provider)
-        eff_timeout = float(timeout if timeout is not None else info.get("timeout", 45.0))
+        eff_timeout = float(timeout if timeout is not None else info.get("timeout", 60.0))
+
+        norm_msgs: list[dict[str, str]] = []
+        for m in messages or ():
+            content = str(m.get("content") or "").strip()
+            if not content:
+                continue
+            role = "assistant" if m.get("role") == "assistant" else "user"
+            norm_msgs.append({"role": role, "content": content})
+        if not norm_msgs:
+            raise TranslationError("Gönderilecek mesaj içeriği boş.", kind="general")
 
         if info["requires_key"] and not api_key:
             compat_local = provider == "openai_compat" and is_local_endpoint(base_url)
@@ -1365,23 +1502,23 @@ class HybridTranslatorService:
         try:
             if provider == "gemini":
                 self._call_gemini(
-                    base_url, model, api_key, system_prompt, user_prompt, temperature,
-                    _filtered_emit, cancel_event, eff_timeout, on_model_resolved,
+                    base_url, model, api_key, system_prompt, norm_msgs, temperature,
+                    _filtered_emit, cancel_event, eff_timeout, on_model_resolved, max_tokens=max_tokens,
                 )
             elif provider == "anthropic":
                 self._call_anthropic(
-                    base_url, model, api_key, system_prompt, user_prompt, temperature,
-                    _filtered_emit, cancel_event, eff_timeout,
+                    base_url, model, api_key, system_prompt, norm_msgs, temperature,
+                    _filtered_emit, cancel_event, eff_timeout, max_tokens=max_tokens,
                 )
             elif provider == "ollama":
                 self._call_ollama(
-                    base_url, model, system_prompt, user_prompt, temperature,
+                    base_url, model, system_prompt, norm_msgs, temperature,
                     _filtered_emit, cancel_event, eff_timeout,
                 )
             else:
                 self._call_openai_compat(
-                    base_url, model, api_key, system_prompt, user_prompt, temperature,
-                    _filtered_emit, cancel_event, eff_timeout,
+                    base_url, model, api_key, system_prompt, norm_msgs, temperature,
+                    _filtered_emit, cancel_event, eff_timeout, max_tokens=max_tokens,
                 )
 
             tail = think_filter.flush()
@@ -1441,12 +1578,13 @@ class HybridTranslatorService:
         model: str,
         api_key: str,
         system_prompt: str,
-        user_prompt: str,
+        messages_or_prompt,
         temperature: float,
         emit_fn: Callable[[str], None],
         cancel_event: threading.Event | None,
         timeout: float,
         on_model_resolved: Callable[[str], None] | None = None,
+        max_tokens: int = 4096,
     ):
         clean_model = model.strip().removeprefix("models/")
         if " " in clean_model:
@@ -1458,7 +1596,8 @@ class HybridTranslatorService:
 
         try:
             self._call_gemini_with_id(
-                base_url, clean_model, api_key, system_prompt, user_prompt, temperature, emit_fn, cancel_event, timeout
+                base_url, clean_model, api_key, system_prompt, messages_or_prompt, temperature,
+                emit_fn, cancel_event, timeout, max_tokens=max_tokens,
             )
         except urllib.error.HTTPError as err:
             if err.code == 404:
@@ -1467,7 +1606,8 @@ class HybridTranslatorService:
                     if on_model_resolved is not None:
                         on_model_resolved(resolved)
                     self._call_gemini_with_id(
-                        base_url, resolved, api_key, system_prompt, user_prompt, temperature, emit_fn, cancel_event, timeout
+                        base_url, resolved, api_key, system_prompt, messages_or_prompt, temperature,
+                        emit_fn, cancel_event, timeout, max_tokens=max_tokens,
                     )
                     return
             raise
@@ -1478,11 +1618,12 @@ class HybridTranslatorService:
         clean_model: str,
         api_key: str,
         system_prompt: str,
-        user_prompt: str,
+        messages_or_prompt,
         temperature: float,
         emit_fn: Callable[[str], None],
         cancel_event: threading.Event | None,
         timeout: float,
+        max_tokens: int = 4096,
     ):
         safe_model = urllib.parse.quote(clean_model, safe="")
         headers = {
@@ -1490,10 +1631,21 @@ class HybridTranslatorService:
             "x-goog-api-key": api_key,
             "User-Agent": USER_AGENT,
         }
+        if isinstance(messages_or_prompt, list):
+            gem_contents = [
+                {
+                    "role": "model" if m.get("role") == "assistant" else "user",
+                    "parts": [{"text": str(m.get("content") or "")}],
+                }
+                for m in messages_or_prompt
+                if str(m.get("content") or "").strip()
+            ]
+        else:
+            gem_contents = [{"role": "user", "parts": [{"text": str(messages_or_prompt)}]}]
         payload = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": temperature, "maxOutputTokens": 4096},
+            "contents": gem_contents,
+            "generationConfig": {"temperature": temperature, "maxOutputTokens": int(max_tokens)},
         }
         body_bytes = json.dumps(payload).encode("utf-8")
 
@@ -1561,24 +1713,36 @@ class HybridTranslatorService:
         model: str,
         api_key: str,
         system_prompt: str,
-        user_prompt: str,
+        messages_or_prompt,
         temperature: float,
         emit_fn: Callable[[str], None],
         cancel_event: threading.Event | None,
         timeout: float,
+        max_tokens: int = 4096,
     ):
         url = f"{base_url}/chat/completions"
         headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
+        chat_msgs: list[dict[str, str]] = []
+        if system_prompt.strip():
+            chat_msgs.append({"role": "system", "content": system_prompt})
+        if isinstance(messages_or_prompt, list):
+            for m in messages_or_prompt:
+                if str(m.get("content") or "").strip():
+                    chat_msgs.append({
+                        "role": "assistant" if m.get("role") == "assistant" else "user",
+                        "content": str(m["content"]),
+                    })
+        else:
+            chat_msgs.append({"role": "user", "content": str(messages_or_prompt)})
+
         def _send(include_temp: bool):
             payload: dict = {
                 "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
+                "messages": chat_msgs,
+                "max_tokens": int(max_tokens),
                 "stream": True,
             }
             if include_temp:
@@ -1631,19 +1795,31 @@ class HybridTranslatorService:
         model: str,
         api_key: str,
         system_prompt: str,
-        user_prompt: str,
+        messages_or_prompt,
         temperature: float,
         emit_fn: Callable[[str], None],
         cancel_event: threading.Event | None,
         timeout: float,
+        max_tokens: int = 2048,
     ):
         url = f"{base_url}/messages"
+        if isinstance(messages_or_prompt, list):
+            anth_msgs = [
+                {
+                    "role": "assistant" if m.get("role") == "assistant" else "user",
+                    "content": str(m.get("content") or ""),
+                }
+                for m in messages_or_prompt
+                if str(m.get("content") or "").strip()
+            ]
+        else:
+            anth_msgs = [{"role": "user", "content": str(messages_or_prompt)}]
         payload = {
             "model": model,
-            "max_tokens": 2048,
+            "max_tokens": int(max_tokens),
             "temperature": temperature,
             "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": anth_msgs,
             "stream": True,
         }
         req = urllib.request.Request(
@@ -1674,19 +1850,28 @@ class HybridTranslatorService:
         base_url: str,
         model: str,
         system_prompt: str,
-        user_prompt: str,
+        messages_or_prompt,
         temperature: float,
         emit_fn: Callable[[str], None],
         cancel_event: threading.Event | None,
         timeout: float,
     ):
         url = f"{base_url}/api/chat"
+        ollama_msgs: list[dict[str, str]] = []
+        if system_prompt.strip():
+            ollama_msgs.append({"role": "system", "content": system_prompt})
+        if isinstance(messages_or_prompt, list):
+            for m in messages_or_prompt:
+                if str(m.get("content") or "").strip():
+                    ollama_msgs.append({
+                        "role": "assistant" if m.get("role") == "assistant" else "user",
+                        "content": str(m["content"]),
+                    })
+        else:
+            ollama_msgs.append({"role": "user", "content": str(messages_or_prompt)})
         payload = {
             "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": ollama_msgs,
             "options": {"temperature": temperature},
             "keep_alive": "10m",
             "stream": True,

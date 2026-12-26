@@ -29,6 +29,8 @@ class ReaderTranslationOcrMixin:
     def _on_translation_settings_saved(self):
         if hasattr(self, "_sync_translate_cfg_btn_styles"):
             self._sync_translate_cfg_btn_styles()
+        if hasattr(self, "ai_chat_panel"):
+            self.ai_chat_panel.refresh_provider_badge()
         pid = self.translation_config.active_provider
         model = self.translation_config.get_provider_config(pid).get("model", "")
         self.status_label.configure(text=f"✓ Çeviri ayarları güncellendi ({TRANSLATOR_PROVIDERS[pid]['label']} • {model}).")
@@ -80,12 +82,14 @@ class ReaderTranslationOcrMixin:
         bypass_cache: bool = False,
         simplify: bool = False,
         task_mode: str | None = None,
+        use_fresh_selection: bool = False,
     ):
         if self.doc is None:
             return
         eff_mode = task_mode or ("simplify" if simplify else "translate")
-        is_fresh_sel = (not bypass_cache) and (eff_mode == "translate") and (
-            self._last_sel_page_and_range is not None or bool(self._last_sel_spans)
+        has_sel = self._last_sel_page_and_range is not None or bool(self._last_sel_spans)
+        is_fresh_sel = (not bypass_cache) and has_sel and (
+            eff_mode == "translate" or use_fresh_selection or self._trans_last_ctx is None
         )
 
         if is_fresh_sel:
@@ -167,7 +171,9 @@ class ReaderTranslationOcrMixin:
         mode_labels = {
             "simplify": "Sade Anlatım",
             "summarize": "Maddeli Özet",
+            "bullets": "Maddeli Çıkarım",
             "explain": "Kavram Açıklama",
+            "terms": "Anahtar Terimler",
         }
         mode_label = mode_labels.get(eff_mode, "Kelime + Bağlam" if is_word else "Bağlamlı Çeviri")
 
@@ -197,6 +203,8 @@ class ReaderTranslationOcrMixin:
             on_summarize=lambda: self.translate_current_selection(bypass_cache=False, task_mode="summarize"),
             on_explain=lambda: self.translate_current_selection(bypass_cache=False, task_mode="explain"),
             on_add_glossary=self._add_term_from_translation_bubble,
+            on_speak=lambda txt: self.speak_custom_text_aloud(txt, label="AI Çıktısı"),
+            on_continue_chat=lambda txt: self._send_bubble_to_ai_chat(selected_text, txt),
             on_open_settings=self.open_translation_settings,
             on_close=self._close_translation_popup,
             toolbar_rect=tb_rect,
@@ -237,17 +245,26 @@ class ReaderTranslationOcrMixin:
 
         doc_title = (self.doc.metadata or {}).get("title") or (os.path.basename(self.doc_path) if self.doc_path else "")
         sec_title = self._get_current_toc_section_title(ctx["page_idx"])
-        system_prompt, user_prompt = build_translation_prompts(
-            selected_text,
-            context_snippet,
-            domain=domain,
-            simplify=(eff_mode == "simplify"),
-            direction=direction,
-            doc_title=doc_title[:80],
-            section_title=sec_title[:80],
-            task_mode=eff_mode,
-            glossary_terms=glossary_terms,
-        )
+        if eff_mode in ("bullets", "terms"):
+            system_prompt, user_prompt = build_selection_ai_prompts(
+                selected_text,
+                context_snippet,
+                action=eff_mode,
+                doc_title=doc_title[:80],
+                section_title=sec_title[:80],
+            )
+        else:
+            system_prompt, user_prompt = build_translation_prompts(
+                selected_text,
+                context_snippet,
+                domain=domain,
+                simplify=(eff_mode == "simplify"),
+                direction=direction,
+                doc_title=doc_title[:80],
+                section_title=sec_title[:80],
+                task_mode=eff_mode,
+                glossary_terms=glossary_terms,
+            )
         temperature = float(self.translation_config.data.get("temperature", 0.2))
 
         self._ui_dispatcher.begin_work()
@@ -284,6 +301,21 @@ class ReaderTranslationOcrMixin:
     def _add_term_from_translation_bubble(self, result_text: str):
         if self.doc is None or self._trans_last_ctx is None:
             return
+        extracted = parse_extracted_terms(result_text)
+        if len(extracted) >= 2:
+            doc_key = self._doc_cache_key()
+            ok = messagebox.askyesno(
+                "Toplu Terim Ekleme",
+                f"Çıkarılan {len(extracted)} terim Belge Terim Sözlüğü'ne eklensin mi?\n\n"
+                + "\n".join(f"• {s} → {t}" for s, t in extracted[:8])
+                + ("\n..." if len(extracted) > 8 else ""),
+            )
+            if ok:
+                for src_t, tgt_t in extracted:
+                    self.translation_cache.set_glossary_term(doc_key, src_t, tgt_t)
+                self._refresh_glossary_and_history_panel()
+                self.status_label.configure(text=f"✓ {len(extracted)} terim Belge Sözlüğü'ne eklendi.")
+            return
         src_default = " ".join(self._trans_last_ctx["selected_text"].split()).strip()[:80]
         tgt_guess = ""
         for ln in (result_text or "").splitlines():
@@ -305,6 +337,194 @@ class ReaderTranslationOcrMixin:
         self.translation_cache.set_glossary_term(self._doc_cache_key(), src_default, target_term)
         self._refresh_glossary_and_history_panel()
         self.status_label.configure(text=f"✓ Terim sözlüğe eklendi: {src_default} → {target_term}")
+
+    def _send_bubble_to_ai_chat(self, src_text: str, ai_reply: str):
+        self._close_translation_popup()
+        self.open_ai_chat_panel()
+        if hasattr(self, "ai_chat_panel"):
+            short_src = src_text.strip()
+            if len(short_src) > 320:
+                short_src = short_src[:317] + "..."
+            self.ai_chat_panel.append_external_exchange(f"Seçili metin:\n“{short_src}”", ai_reply.strip())
+
+    def open_ai_chat_panel(self):
+        if str(self.right_panel) not in self.paned_window.panes():
+            self.toggle_right_panel()
+        self.right_tabs.set("AI Sohbet")
+        if hasattr(self, "ai_chat_panel"):
+            self.ai_chat_panel.refresh_provider_badge()
+            self.ai_chat_panel.load_for_active_doc()
+            try:
+                self.ai_chat_panel.entry_question.focus_set()
+            except Exception:
+                pass
+        return getattr(self, "ai_chat_panel", None)
+
+    def open_ai_summary_dialog(
+        self,
+        *,
+        initial_scope: str = "all",
+        initial_range_str: str = "",
+        initial_section_title: str = "",
+        initial_selection_text: str = "",
+        auto_start: bool = False,
+    ):
+        if self.doc is None:
+            messagebox.showinfo("Bilgi", "Özetlemek için önce bir PDF belgesi açın.")
+            return None
+        existing = getattr(self, "_ai_summary_dialog", None)
+        if existing is not None and existing.winfo_exists():
+            try:
+                existing._on_close()
+            except Exception:
+                pass
+        if not initial_selection_text and self.selected_text.strip() and initial_scope == "selection":
+            initial_selection_text = self.selected_text.strip()
+        dlg = AiSummaryDialog(
+            self,
+            initial_scope=initial_scope,
+            initial_range_str=initial_range_str,
+            initial_section_title=initial_section_title,
+            initial_selection_text=initial_selection_text,
+            auto_start=auto_start,
+        )
+        self._ai_summary_dialog = dlg
+        return dlg
+
+    def summarize_toc_section(self, start_page_idx: int, title_txt: str = ""):
+        if self.doc is None or not self._toc_all_entries:
+            self.open_ai_summary_dialog(initial_scope="page", auto_start=False)
+            return None
+        hit_i = 0
+        for idx, (_lvl, t_lbl, p_i) in enumerate(self._toc_all_entries):
+            if p_i == start_page_idx and (not title_txt or title_txt in t_lbl or t_lbl in title_txt):
+                hit_i = idx
+                break
+        p0, p1, resolved_title = format_toc_section_range(self._toc_all_entries, hit_i, self.total_pages)
+        r_str = f"{p0 + 1}-{p1 + 1}" if p1 > p0 else f"{p0 + 1}"
+        return self.open_ai_summary_dialog(
+            initial_scope="range",
+            initial_range_str=r_str,
+            initial_section_title=resolved_title,
+            auto_start=False,
+        )
+
+    def handle_selection_ai_action(self, action: str):
+        if self.doc is None:
+            return
+        if not self._last_sel_spans and self._last_sel_page_and_range is None and self._trans_last_ctx is None:
+            messagebox.showinfo("Metin Seçin", "Bu işlem için önce PDF üzerinde bir kelime veya cümle seçin.")
+            return
+        if action == "chat":
+            sel_txt = (self.selected_text or (self._trans_last_ctx or {}).get("selected_text") or "").strip()
+            panel = self.open_ai_chat_panel()
+            if panel is not None and sel_txt:
+                short_s = sel_txt[:600]
+                panel.entry_question.delete("1.0", "end")
+                panel.entry_question.insert("1.0", f"Şu ifadeyi bağlamında açıkla: “{short_s}”")
+            return
+        self.translate_current_selection(bypass_cache=False, task_mode=action, use_fresh_selection=True)
+
+    def jump_to_ai_citation(self, doc_label: str = "", page_idx: int = 0, snippet_hint: str = ""):
+        """[S.N] veya [belge.pdf • S.N] atıfına tıklandığında ilgili sekmeye ve sayfaya atlar ve alıntıyı vurgular."""
+        if doc_label:
+            dl_low = doc_label.strip().lower()
+            for tid in self._tab_order:
+                tp = self.doc_path if tid == self._active_tab_id else (self._tabs.get(tid) or {}).get("doc_path")
+                if not tp:
+                    continue
+                bn = os.path.basename(tp).lower()
+                if bn == dl_low or dl_low in bn:
+                    if tid != self._active_tab_id:
+                        self.switch_tab(tid)
+                    break
+        if self.doc is None or self.total_pages <= 0:
+            return
+        target_p = max(0, min(int(page_idx), self.total_pages - 1))
+        self.go_to_page(target_p)
+        if snippet_hint:
+            pg = self.doc[target_p]
+            try:
+                page_txt = pg.get_text("text") or ""
+                phrase = extract_best_snippet_for_citation(page_txt, snippet_hint, max_words=5)
+                if phrase:
+                    rects = pg.search_for(phrase)
+                    if rects:
+                        self._find_matches = [(target_p, rects[0])]
+                        self._find_current_idx = 0
+                        self._jump_to_find_match(0)
+            except Exception:
+                pass
+            finally:
+                del pg
+        self.status_label.configure(text=f"↪ AI atıfına gidildi: Sayfa {target_p + 1}")
+
+    def append_text_to_notepad(self, text: str, heading: str = "AI Notu"):
+        clean = (text or "").strip()
+        if not clean:
+            return
+        if str(self.right_panel) not in self.paned_window.panes():
+            self.toggle_right_panel()
+        cur = self.note_box.get("1.0", "end-1c").rstrip()
+        block = f"\n\n### {heading}\n{clean}" if cur else f"### {heading}\n{clean}"
+        self.note_box.insert("end", block)
+        self.note_box.see("end")
+        self.right_tabs.set("Not Defteri")
+
+    def speak_custom_text_aloud(self, text: str, label: str = "AI"):
+        clean = " ".join((text or "").replace("[", " ").replace("]", " ").split()).strip()
+        if not clean:
+            return
+        if not self._tts_bar_visible:
+            self._tts_bar_visible = True
+            self._sync_top_bars_visibility()
+            self._populate_tts_voices_async()
+        # Cümle sınırlarına göre makul parçalara böl
+        raw_parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", clean) if s.strip()]
+        queue = [
+            {
+                "page_idx": int(self.current_page),
+                "lo": 0,
+                "hi": 0,
+                "text": part[:420],
+                "page_lang": "",
+                "sent_num": i,
+                "page_total": len(raw_parts),
+            }
+            for i, part in enumerate(raw_parts[:60], start=1)
+        ]
+        if not queue:
+            return
+        self._tts_items = queue
+        self._tts_cur_idx = 0
+        eng = self._ensure_tts_engine()
+        if hasattr(self, "btn_tts_play"):
+            self.btn_tts_play.configure(text="⏸ Duraklat")
+        if hasattr(self, "lbl_tts_status"):
+            self.lbl_tts_status.configure(text=f"⏳ {label} seslendiriliyor...")
+
+        def _tts_done(g):
+            self._ui_dispatcher.post(self._on_tts_finished, g)
+            self._ui_dispatcher.post(self._ui_dispatcher.end_work)
+
+        def _tts_err(g, err):
+            self._ui_dispatcher.post(self._on_tts_error, g, err)
+            self._ui_dispatcher.post(self._ui_dispatcher.end_work)
+
+        self._ui_dispatcher.begin_work()
+        eng.speak_queue(
+            queue,
+            voice_id=self._selected_tts_voice_id(),
+            rate=self._selected_tts_rate(),
+            forced_lang=self._selected_tts_lang(),
+            session_gen_cb=lambda g: setattr(self, "_tts_ui_gen", g),
+            on_item=lambda g, idx, item: self._ui_dispatcher.post(
+                lambda: self.lbl_tts_status.configure(text=f"🔊 {label} ({idx + 1}/{len(queue)})")
+                if g == self._tts_ui_gen and hasattr(self, "lbl_tts_status") else None
+            ),
+            on_done=_tts_done,
+            on_error=_tts_err,
+        )
 
     def _on_translation_chunk(self, req_gen: int, chunk: str):
         if req_gen != self._trans_req_gen or self._translation_popup is None or not self._translation_popup.winfo_exists():

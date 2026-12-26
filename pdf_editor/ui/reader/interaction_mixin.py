@@ -2641,6 +2641,7 @@ class ReaderInteractionMixin:
             auto_enabled=bool(self.translation_config.data.get("auto_translate", False)),
             on_edit_text=self.open_inline_text_editor_for_selection,
             on_redact=self._redact_current_selection,
+            on_ai_action=self.handle_selection_ai_action,
         )
 
     def _toggle_auto_translate(self) -> bool:

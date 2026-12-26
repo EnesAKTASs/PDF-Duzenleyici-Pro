@@ -1,12 +1,23 @@
 {
-  "version": "3.8.0",
+  "version": "3.9.0",
   "min_runtime_version": "2.2.0",
-  "published_at": "2026-12-25 21:31 UTC",
-  "notes": "AES-256 PDF Şifreleme & Parola Kaldırma; İki PDF Karşılaştırma (Ctrl+Shift+D); Windows Masaüstü İlk Sayfa Küçük Resim Önizlemesi; Sayfalar Arası Kesintisiz Metin Seçimi; 1024px Yüksek Çözünürlüklü Uygulama İkonu; JPEG Sansür Ctrl+Z ve Çoklu Sekme Optimizasyonu",
+  "published_at": "2026-12-26 14:11 UTC",
+  "notes": "Yapay Zekâ Faz 1: Özel Yapay Zekâ şerit sekmesi; Kaynaklı ([S.N]) PDF ile Sohbet (saf Python Türkçe BM25 RAG, çoklu sekme ve SQLite sohbet geçmişi); Map-Reduce Belge/Sayfa/Bölüm Özeti (İçindekiler sağ tık + Sesli Özet Dinle + token/gizlilik şeridi); Seçim çubuğu AI menüsü (Basitleştir, Akademik Açıkla, Maddeler, Toplu Terim Çıkar); İki PDF Karşılaştırma AI Yorumla",
   "patch_url": "guncelleme_paketi.zip",
-  "patch_sha256": "0ad06518c68a23f0beb55a0e8e25ff22c16133f658b9e0b395e6cff35a407ae8",
-  "patch_size": 664372,
+  "patch_sha256": "61907217e31090abf02296e03d1cf6894990d69b7d9d2c5b228805022513898a",
+  "patch_size": 698227,
   "release_history": [
+    {
+      "version": "3.9.0",
+      "date": "2026-12-26",
+      "title": "Yapay Zekâ Faz 1: Kaynaklı PDF ile Sohbet, Map-Reduce Belge Özeti, Seçili Metin AI Menüsü & Karşılaştırma AI Yorumu",
+      "highlights": [
+        "Özel 'Yapay Zekâ' Şerit Sekmesi & 4x Yüksek-DPI İkonlar: Tüm AI araçları (PDF ile Sohbet, Belge Özeti, Sayfa/Bölüm Özeti, Basitleştir, Akademik Açıkla, Maddelere Böl, Terim Çıkar, AI Çevir, El Yazısı OCR ve Karşılaştırma AI Yorum) tek bir temiz sekmede toplandı; Giriş şeridine hızlı AI Sohbet kısayolu eklendi.",
+        "Sağ Panel 'AI Sohbet' — Kaynak Atıflı ([S.N]) Çoklu Belge RAG Asistanı: Saf Python Türkçe-uyumlu BM25 arama motoruyla (ek kütüphane olmadan) 1.000+ sayfalık PDF'lerle ve 'Açık Sekmeler' modunda birden çok belgeyle aynı anda sohbet edin. Tıklanabilir [S.N] ve [belge.pdf • S.N] atıfları ilgili sekmeye/sayfaya atlayıp alıntıyı vurgular; sohbet geçmişi belge bazında SQLite'da saklanır, tek tıkla kopyalanabilir, sesli dinlenebilir veya nota eklenebilir.",
+        "AI Belge, Sayfa Aralığı & İçindekiler Bölümü Özeti: Yönetici Özeti, Kısa Maddeler, Çalışma & Kavramlar ve Tarih/Sayı/Kararlar biçimlerinde streaming özetleme; uzun PDF'ler için otomatik map-reduce dilimleme, işlem öncesi token/gizlilik şeridi (Bulut / Yerel Ollama), sol İçindekiler ağacına sağ tık 'Bu Bölümü AI ile Özetle', 'Sesli Özet Dinle' ve .md dışa aktarma.",
+        "Seçili Metin 'AI ▾' Menüsü & İki PDF Karşılaştırma AI Yorumu: Seçim çubuğuna Basitleştir, Akademik Açıkla, Madde Madde Çıkar, Anahtar Terimleri Çıkar (toplu Belge Sözlüğü'ne ekleme) ve AI Sohbet'e gönder aksiyonları eklendi; çeviri balonuna Sesli Oku ve Sohbete Aktar butonları bağlandı; İki PDF Karşılaştırma penceresine '✨ AI Yorumla' risk/değişiklik analizi ve [S.N] sayfa zıplaması eklendi."
+      ]
+    },
     {
       "version": "3.8.0",
       "date": "2026-12-26",

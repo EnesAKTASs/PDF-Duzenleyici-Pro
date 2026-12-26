@@ -450,4 +450,5 @@ RIBBON_TAB_SPECS = [
     ("forms", "Form & İmza"),
     ("draw", "Çizim & Şekil"),
     ("view", "Görünüm"),
+    ("ai", "Yapay Zekâ"),
 ]

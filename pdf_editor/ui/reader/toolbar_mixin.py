@@ -305,18 +305,20 @@ class ReaderToolbarMixin:
         self.ribbon_tab_btns: dict[str, ctk.CTkButton] = {}
         self._ribbon_tab_wrappers: dict[str, tuple[ctk.CTkFrame, ctk.CTkFrame]] = {}
         self._ribbon_tab_full_specs = {
-            "home": ("Giriş", 92),
-            "comment": ("Yorum & Not", 130),
-            "forms": ("Form & İmza", 132),
-            "draw": ("Çizim & Şekil", 134),
-            "view": ("Görünüm", 108),
+            "home": ("Giriş", 84),
+            "comment": ("Yorum & Not", 118),
+            "forms": ("Form & İmza", 120),
+            "draw": ("Çizim & Şekil", 122),
+            "view": ("Görünüm", 100),
+            "ai": ("Yapay Zekâ", 116),
         }
         self._ribbon_tab_compact_specs = {
             "home": ("Giriş", 76),
-            "comment": ("Yorum", 84),
+            "comment": ("Yorum", 80),
             "forms": ("İmza", 76),
-            "draw": ("Çizim", 80),
-            "view": ("Görünüm", 94),
+            "draw": ("Çizim", 78),
+            "view": ("Görünüm", 88),
+            "ai": ("AI", 76),
         }
         tab_icons = {
             "home": self.icons["tab_home"],
@@ -324,6 +326,7 @@ class ReaderToolbarMixin:
             "forms": self.icons["tab_forms"],
             "draw": self.icons["tab_draw"],
             "view": self.icons["tab_view"],
+            "ai": self.icons["tab_ai"],
         }
         for key, label in RIBBON_TAB_SPECS:
             full_lbl, full_w = self._ribbon_tab_full_specs.get(key, (label, 102))
@@ -446,6 +449,7 @@ class ReaderToolbarMixin:
         self._build_ribbon_forms_tab()
         self._build_ribbon_draw_tab()
         self._build_ribbon_view_tab()
+        self._build_ribbon_ai_tab()
         self.select_ribbon_tab("home", show_flyout=False)
         self._sync_pin_and_mode_buttons()
         self._startup_jobs.append(self.after(30, self._sync_responsive_ribbon_header))
@@ -798,8 +802,12 @@ class ReaderToolbarMixin:
         # Grup 5: Yapay Zekâ
         g_ai = self._make_ribbon_group(panel, "Yapay Zekâ", has_sep=False)
         self._make_ribbon_big_btn(
+            g_ai, "AI\nSohbet", "ai_chat", self.open_ai_chat_panel,
+            width=64, tooltip="Belgeyle kaynaklı sohbet panelini aç (tıklanabilir [S.N] atıflarla)",
+        )
+        self._make_ribbon_big_btn(
             g_ai, "AI\nÇevir", "translate", self.translate_current_selection,
-            width=64, tooltip="Seçili metni Yapay Zekâ ile bağlamsal çevir (Ctrl+T)",
+            width=62, tooltip="Seçili metni Yapay Zekâ ile bağlamsal çevir (Ctrl+T)",
         )
         self._home_hw_btn = self._make_ribbon_big_btn(
             g_ai, "El Yazısı\nOCR", "handwriting_ocr", self.start_handwriting_crop_mode,
@@ -807,7 +815,7 @@ class ReaderToolbarMixin:
         )
         self.btn_translate_cfg = self._make_ribbon_big_btn(
             g_ai, "AI\nAyarları", "translate", self.open_translation_settings,
-            width=70, tooltip="Yapay Zekâ Çeviri Ayarları (API Key / Ollama / Model)", active=False,
+            width=68, tooltip="Yapay Zekâ Ayarları (API Key / Ollama / Model)", active=False,
         )
         self._translate_cfg_btns.append(self.btn_translate_cfg)
         self._sync_translate_cfg_btn_styles()
@@ -1133,6 +1141,66 @@ class ReaderToolbarMixin:
             width=98, tooltip="Yeni bir sürüm olup olmadığını uzaktan kontrol et ve tek tıkla indir",
         )
 
+    def _build_ribbon_ai_tab(self):
+        panel = ctk.CTkFrame(self._ribbon_inner, height=10, fg_color="transparent")
+        self._ribbon_panels["ai"] = panel
+
+        g_chat = self._make_ribbon_group(panel, "Belge Asistanı")
+        self._make_ribbon_big_btn(
+            g_chat, "PDF ile\nSohbet", "ai_chat", self.open_ai_chat_panel,
+            width=76, tooltip="Sağ panelde kaynak atıflı ([S.N]) AI Sohbet asistanını aç (tek veya çoklu sekme)",
+        )
+        self._make_ribbon_big_btn(
+            g_chat, "Belge\nÖzeti", "ai_summary", lambda: self.open_ai_summary_dialog(initial_scope="all", auto_start=False),
+            width=72, tooltip="Tüm belgenin Yönetici / Maddeli / Çalışma / Tarih-Sayı özetini çıkar (map-reduce destekli)",
+        )
+        self._make_ribbon_big_btn(
+            g_chat, "Sayfa /\nBölüm Özeti", "ai_section", lambda: self.open_ai_summary_dialog(initial_scope="page", auto_start=False),
+            width=84, tooltip="Aktif sayfayı, özel sayfa aralığını veya İçindekiler bölümünü AI ile özetle",
+        )
+
+        g_sel = self._make_ribbon_group(panel, "Seçili Metin İşlemleri")
+        self._make_ribbon_big_btn(
+            g_sel, "Basitleştir\n(Sade)", "ai_simplify", lambda: self.handle_selection_ai_action("simplify"),
+            width=78, tooltip="Seçili cümleyi herkesin anlayacağı sade Türkçeye dönüştür",
+        )
+        self._make_ribbon_big_btn(
+            g_sel, "Akademik\nAçıkla", "ai_section", lambda: self.handle_selection_ai_action("explain"),
+            width=74, tooltip="Seçili teknik kavramı mantığı ve somut örneğiyle açıkla",
+        )
+        sel_col = ctk.CTkFrame(g_sel, height=10, fg_color="transparent")
+        sel_col.pack(side="left", padx=(2, 0), pady=1)
+        self._make_ribbon_mini_btn(
+            sel_col, "Madde Madde Çıkar", "ai_bullets", lambda: self.handle_selection_ai_action("bullets"),
+            width=142, tooltip="Seçili metni kısa ve düzenli maddelere böl",
+        )
+        self._make_ribbon_mini_btn(
+            sel_col, "Terim Çıkar (Sözlük)", "ai_terms", lambda: self.handle_selection_ai_action("terms"),
+            width=142, tooltip="Seçili metinden teknik terimleri çıkarıp tek tıkla Belge Sözlüğü'ne ekle",
+        )
+
+        g_tr = self._make_ribbon_group(panel, "Çeviri, OCR & Fark Analizi")
+        self._make_ribbon_big_btn(
+            g_tr, "AI\nÇevir", "translate", self.translate_current_selection,
+            width=66, tooltip="Seçili metni bağlamsal AI ile çevir (Ctrl+T)",
+        )
+        self._make_ribbon_big_btn(
+            g_tr, "El Yazısı\nOCR", "handwriting_ocr", self.start_handwriting_crop_mode,
+            width=74, tooltip="El yazısı notları AI ile seçip düz metne çevir (Ctrl+Shift+H)",
+        )
+        self._make_ribbon_big_btn(
+            g_tr, "Karşılaştır\nAI Yorum", "pdf_compare", self.open_pdf_compare_dialog,
+            width=80, tooltip="İki PDF'i karşılaştırıp '✨ AI Yorumla' ile değişiklik özeti ve risk analizi al (Ctrl+Shift+D)",
+        )
+
+        g_cfg = self._make_ribbon_group(panel, "Sağlayıcı & Gizlilik", has_sep=False)
+        btn_ai_cfg = self._make_ribbon_big_btn(
+            g_cfg, "AI\nAyarları", "translate", self.open_translation_settings,
+            width=76, tooltip="Gemini, OpenAI, Claude, Groq/DeepSeek veya çevrimdışı Ollama ayarlarını yönet (DPAPI korumalı)",
+        )
+        self._translate_cfg_btns.append(btn_ai_cfg)
+        self._sync_translate_cfg_btn_styles()
+
     def _sync_translate_cfg_btn_styles(self):
         ready = self.translation_config.is_ready()
         is_dark = getattr(self, "app_ui_theme", "cream") == "dark"
@@ -1181,8 +1249,8 @@ class ReaderToolbarMixin:
             self._last_tabbar_render_w = bar_w
             self._render_tab_bar()
 
-        wide_thresh = int((1220 if toolbar_mode == "compact" else 1150) * scale)
-        compact_thresh = int(820 * scale)
+        wide_thresh = int((1220 if toolbar_mode == "compact" else 1360) * scale)
+        compact_thresh = int(840 * scale)
 
         if bar_w >= wide_thresh:
             target_mode = "wide"

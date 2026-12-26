@@ -40,7 +40,7 @@ class ReaderLayoutMixin:
 
         self.right_panel = ctk.CTkFrame(
             self.paned_window,
-            width=336,
+            width=372,
             corner_radius=0,
             fg_color=COLORS["bg_surface"],
             border_width=1,
@@ -169,6 +169,7 @@ class ReaderLayoutMixin:
         self.toc_tree.bind("<ButtonRelease-1>", self._on_toc_mouse_release)
         self.toc_tree.bind("<Double-1>", self._on_toc_click)
         self.toc_tree.bind("<Return>", self._on_toc_click)
+        self.toc_tree.bind("<Button-3>", self._show_toc_context_menu)
 
         self.thumbs_canvas = tk.Canvas(self.tab_thumbs, bg=COLORS["bg_surface"], bd=0, highlightthickness=0)
         self._thumbs_scroll = ttk.Scrollbar(self.tab_thumbs, orient="vertical", command=self._on_thumbs_scrollbar_cmd)
@@ -226,6 +227,8 @@ class ReaderLayoutMixin:
         self.tab_r_pad = self.right_tabs.add("Not Defteri")
         self.tab_r_notes = self.right_tabs.add("Notlar & Özet")
         self.tab_r_terms = self.right_tabs.add("Terim & Geçmiş")
+        self.tab_r_ai = self.right_tabs.add("AI Sohbet")
+        self.ai_chat_panel = AiChatPanel(self.tab_r_ai, self)
 
         # 1) Hızlı Not Defteri Sekmesi
         ctk.CTkLabel(
@@ -456,18 +459,57 @@ class ReaderLayoutMixin:
         return items
 
     def _on_right_tab_changed(self):
-        if self._notes_summary_dirty and self.right_tabs.get() == "Notlar & Özet":
+        cur = self.right_tabs.get()
+        if self._notes_summary_dirty and cur == "Notlar & Özet":
             self._refresh_notes_summary_panel()
+        elif cur == "AI Sohbet" and hasattr(self, "ai_chat_panel"):
+            self.ai_chat_panel.refresh_provider_badge()
+            self.ai_chat_panel.load_for_active_doc()
 
     def _refresh_right_panel_tabs(self):
         if str(self.right_panel) not in self.paned_window.panes():
             self._notes_summary_dirty = True
             return
-        if self.right_tabs.get() == "Notlar & Özet":
+        cur = self.right_tabs.get()
+        if cur == "Notlar & Özet":
             self._refresh_notes_summary_panel()
         else:
             self._notes_summary_dirty = True
+        if cur == "AI Sohbet" and hasattr(self, "ai_chat_panel"):
+            self.ai_chat_panel.refresh_provider_badge()
+            self.ai_chat_panel.load_for_active_doc()
         self._refresh_glossary_and_history_panel()
+
+    def _show_toc_context_menu(self, event):
+        row_id = self.toc_tree.identify_row(event.y)
+        if not row_id:
+            return
+        self.toc_tree.selection_set(row_id)
+        p_idx = self._toc_item_pages.get(row_id)
+        if p_idx is None:
+            return
+        title_txt = str(self.toc_tree.item(row_id, "text") or "").strip()
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg=COLORS["bg_surface"],
+            fg=COLORS["text_main"],
+            activebackground=COLORS["peach_bg"],
+            activeforeground=COLORS["text_main"],
+            font=(FONT_FAMILY, 10),
+        )
+        menu.add_command(label=f"Bu Sayfaya Git (S.{p_idx + 1})", command=lambda p=p_idx: self.go_to_page(p))
+        menu.add_command(
+            label="✨ Bu Bölümü AI ile Özetle",
+            command=lambda p=p_idx, t=title_txt: self.summarize_toc_section(p, t),
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
 
     def _refresh_notes_summary_panel(self):
         self._notes_summary_dirty = False
